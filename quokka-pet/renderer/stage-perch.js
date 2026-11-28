@@ -77,10 +77,11 @@
     requestAnimationFrame(step);
   }
   async function watch() {
+   try {
     while (perched.size) {
       await new Promise((r) => setTimeout(r, 250));
       const list = await edgesNow();
-      for (const a of [...perched]) {
+      for (const a of [...perched]) { try {
         const p = a.perch;
         if (!p || !S.actors.has(a.id) || a.inPouch || a.releasing) { leave(a); continue; }
         if (a.dragging) { leave(a); continue; }                                  // 被主人拎走
@@ -93,9 +94,9 @@
         a.x = tx; a.y = e.y; p.y = e.y; a.home = a.x; a.homeY = a.y; a.place();
         if (moved > 70 && performance.now() - (p.saidAt || 0) > 4000) { p.saidAt = performance.now(); a.say(pick(['哇，抓緊！', '慢一點啦～', '要去哪裡呀？', '好晃！']), { ms: 1400 }); }
         S.reportRectsThrottled ? S.reportRectsThrottled() : S.reportRects();
-      }
+      } catch (err) { leave(a); } }                                           // 這隻出錯：讓牠離開，別的照常
     }
-    watching = false;
+   } finally { watching = false; }                                              // 出錯也要能重新開始看
   }
   // 每 3～5 分鐘看一次要不要有誰爬上去（視窗清單平常不開，問的時候才開）
   setInterval(() => {

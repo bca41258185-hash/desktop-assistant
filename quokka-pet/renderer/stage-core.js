@@ -268,21 +268,25 @@
     pngBusy = true;
     const img = new Image();
     img.onload = () => {
-      const c = document.createElement('canvas'); c.width = img.naturalWidth; c.height = img.naturalHeight;
-      c.getContext('2d').drawImage(img, 0, 0);
+      let c = null;
+      try { c = document.createElement('canvas'); c.width = img.naturalWidth; c.height = img.naturalHeight; c.getContext('2d').drawImage(img, 0, 0); }
+      catch (e) { setTimeout(nextPNG, 0); return; }                 // 這張畫不出來：跳過，接下一張
       c.toBlob((b) => {
         c.width = c.height = 0;                                  // 畫布和原圖用完馬上放掉（不等回收，省一兩百 MB）
         img.onload = img.onerror = null; img.removeAttribute('src');
         if (b && cache.get(entry.key) === entry) {
           const old = entry.url, png = URL.createObjectURL(b);
           // PNG 先解碼好再換（直接換 src 會有一格空白）；舊網址晚一點才釋放（可能還有一張正在等著換上去）
+          // 不管這一格後來還在不在（長大、換外觀、被放生時會被丟掉），都要接著轉下一張——不然整條轉檔會永遠停住
+          const done = () => setTimeout(nextPNG, 0);
           S.decodeFrame(png).then(() => {
-            if (cache.get(entry.key) !== entry) { URL.revokeObjectURL(png); return; }
-            for (const a of S.actors.values()) if (a.img.src === old && !a.pendingSrc && !a.liveShown) a.showURL(png, !!a.wideImg);
-            cacheBytes += b.size - entry.bytes; entry.url = png; entry.bytes = b.size;
-            ready.delete(old); setTimeout(() => URL.revokeObjectURL(old), 3000);
-            setTimeout(nextPNG, 0);
-          });
+            try {
+              if (cache.get(entry.key) !== entry) { URL.revokeObjectURL(png); return; }
+              for (const a of S.actors.values()) if (a.img.src === old && !a.pendingSrc && !a.liveShown) a.showURL(png, !!a.wideImg);
+              cacheBytes += b.size - entry.bytes; entry.url = png; entry.bytes = b.size;
+              ready.delete(old); setTimeout(() => URL.revokeObjectURL(old), 3000);
+            } finally { done(); }
+          }, done);
           return;
         }
         setTimeout(nextPNG, 0);

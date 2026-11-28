@@ -164,7 +164,10 @@
     run.holder = null;
     if (a) release(run, a);
     ball.held = false; ball.stopped = false; ball.picked = false; ball.relayLock = false;
-    ball.owner = a && S.actors.has(a.id) ? a : ball.owner; if (ball.owner) { ball.owner.ball = ball; ball.ground = Math.min(ball.owner.y, innerHeight - 2); }
+    const prev = ball.owner;
+    ball.owner = a && S.actors.has(a.id) ? a : ball.owner;
+    if (prev && prev !== ball.owner && prev.ball === ball) prev.ball = null;      // 球換主人：舊主人不再記著這顆球（不然球消失後牠會永遠在「等著去撿」）
+    if (ball.owner) { ball.owner.ball = ball; ball.ground = Math.min(ball.owner.y, innerHeight - 2); }
     ball.vx = (Math.random() * 2 - 1) * 160; ball.vy = -120; ball.born = performance.now();
     if (interrupted) run.max = Math.min(run.max, run.passes + 1);
     S.kick();

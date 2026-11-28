@@ -98,10 +98,10 @@
       if (this.held) { this.remove(); return; }                         // 抱在手上（畫在庫卡圖裡）：直接收掉
       this.gone = true; this.el.style.visibility = ''; this.el.classList.add('fade');
       S.balls.delete(this);
-      if (this.owner.ball === this) this.owner.ball = null;
+      for (const q of S.actors.values()) if (q.ball === this) q.ball = null;        // 所有還記著這顆球的都放掉
       setTimeout(() => this.el.remove(), 600);
     }
-    remove() { this.gone = true; S.balls.delete(this); this.el.remove(); if (this.owner.ball === this) this.owner.ball = null; }
+    remove() { this.gone = true; S.balls.delete(this); this.el.remove(); for (const q of S.actors.values()) if (q.ball === this) q.ball = null; }
   }
   S.Ball = Ball;
 })();

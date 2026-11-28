@@ -312,6 +312,7 @@
     // 要求做一件活動：高層搶佔低層；L2 進佇列；L4–L7 受名額限制
     requestActivity(layer, job, reason) {
       job.layer = layer;
+      if (this.releasing || this.arriving) return false;      // 正在被禿鷹帶走／帶回來：不接任何活動（被拖走會變成移不掉的殭屍）
       if (this.inPouch) return false;
       if (this.isFollow && !(layer === 0 || layer === 5 || job.joeyOk)) return false;      // 跟隨期：只有拖曳、家族互動、跟隨與牠自己的小動作
       if (this.mode === 'hidden' || (this.mode === 'asleep' && layer > 1)) {
@@ -376,6 +377,7 @@
     }
     // 每格（共用迴圈呼叫）；回傳 true＝需要下一格
     tick(now) {
+      if (this.ball && (this.ball.gone || this.ball.owner !== this)) this.ball = null;      // 保險：球已經不見或換主人了
       if (this.job) {
         if (!this.job.ticks) return false;
         const j = this.job;
@@ -820,6 +822,7 @@
         if (o === this || Math.abs(o.x - this.x) >= 120 || Math.abs(o.y - this.y) >= 40) continue;
         const key = [this.id, o.id].sort().join('|') + '|' + day;
         if (passSeen.has(key)) continue;
+        if (passSeen.size > 3000) passSeen.clear();                                  // 舊時段的紀錄不用留
         passSeen.add(key);
         S.api.pass(this.id, o.id);
       }
