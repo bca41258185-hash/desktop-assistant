@@ -53,7 +53,7 @@
   }
 
   function createStore(file, { debounceMs = 300 } = {}) {
-    let data = defaults(), timer = null, retries = 0, failed = 0, lastText = null; const readOnly = false;
+    let data = defaults(), timer = null, retries = 0, failed = 0, lastText = null, lastStat = null; const readOnly = false;
     // 把讀不懂的檔案另存一份，絕不直接用預設值蓋掉使用者的資料
     function quarantine(tag) {
       try { fs.copyFileSync(file, file.replace(/\.json$/, '') + `.${tag}-${Date.now()}.json`); } catch (e) { /* 備份失敗不阻擋 */ }
@@ -102,17 +102,21 @@
       if (readOnly) return;
       try {
         const text = JSON.stringify(data, null, 2);
-        if (text === lastText && fs.existsSync(file)) { retries = 0; failed = 0; return; }   // 內容和上次寫的一樣：不用再寫一次磁碟
+        let st = null; try { st = fs.statSync(file); } catch (e) { /* 檔案不在：下面會補寫 */ }
+        // 內容和上次寫的一樣、而且磁碟上的檔案沒被別人動過（大小和修改時間都一樣）：不用再寫一次
+        if (text === lastText && st && lastStat && st.size === lastStat.size && st.mtimeMs === lastStat.mtimeMs) { retries = 0; failed = 0; return; }
         fs.mkdirSync(path.dirname(file), { recursive: true });
         const tmp = file + '.tmp';
         const fd = fs.openSync(tmp, 'w');
         try { fs.writeFileSync(fd, text, 'utf-8'); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
         fs.renameSync(tmp, file);              // 原子取代：不會留下寫一半的檔案
         retries = 0; failed = 0; lastText = text;
+        try { const s2 = fs.statSync(file); lastStat = { size: s2.size, mtimeMs: s2.mtimeMs }; } catch (e) { lastStat = null; }
       } catch (e) {
         failed++;
         console.error('儲存失敗:', e.message);
         if (retries < 5) { retries++; timer = setTimeout(saveNow, 2000 * retries); }   // 被鎖住：等一下再存
+        else timer = setTimeout(saveNow, 30000);                                       // 試了很多次還不行：之後每 30 秒再試（解鎖後會自己補存）
       }
     }
     function save() { if (timer) clearTimeout(timer); timer = setTimeout(saveNow, debounceMs); }

@@ -573,7 +573,8 @@
   // 家族：跟隨期的小袋鼠、媽媽被拖走、長大、情侶待機
   // =====================================================================================
   const F = S.family = {};
-  const momOf = (j) => S.actors.get(j.attach.mom) || S.actors.get(j.attach.dad) || null;
+  const liveP = (id) => { const p = S.actors.get(id); return p && !p.releasing ? p : null; };      // 正被禿鷹帶走的不算（不然小袋鼠會跟著飛出畫面）
+  const momOf = (j) => liveP(j.attach.mom) || liveP(j.attach.dad) || null;
   const joeysOf = (m) => [...S.actors.values()].filter((j) => j.isFollow && momOf(j) === m);
   F.partnerOf = (a) => (a.attach.partner ? S.actors.get(a.attach.partner) || null : null);
   // 不用保持禮貌距離的對象：伴侶、自己跟隨期的小袋鼠和媽媽

@@ -22,7 +22,7 @@
     const cands = [...S.actors.values()].filter((a) => a.mode === 'awake' && !a.job && !a.inPouch && !a.isFollow && !a.dragging && !a.perch && !a.holding && !a.relay && !a.releasing && !a.giftFor);
     if (!cands.length) return false;
     let list = await edgesNow();
-    if (list === null) { await new Promise((r) => setTimeout(r, 2600)); list = await edgesNow(); }      // 第一次問：等視窗清單準備好
+    for (let i = 0; i < 26 && list === null; i++) { await new Promise((r) => setTimeout(r, 300)); list = await edgesNow(); }   // 第一次問：等視窗清單準備好（慢的電腦最多等 8 秒）
     list = (list || []).filter(fit);
     if (!list.length) return false;
     let r = Math.random() * cands.reduce((n, a) => n + (W[arch(a)] || 1), 0), a = cands[0];
@@ -33,7 +33,11 @@
     if (hi < lo) return false;
     // 落點：在上緣範圍內、離現在的位置至少 70（太近的話散步會自己改目的地）；不用跟別隻保持距離（不同高度）
     let tx = lo + Math.random() * (hi - lo);
-    if (Math.abs(tx - a.x) < 70) tx = a.x + 70 <= hi ? a.x + 70 + Math.random() * Math.min(60, hi - a.x - 70) : a.x - 70 >= lo ? a.x - 70 : (lo + hi) / 2;
+    // 同一個視窗上已經有別隻：落點離牠至少一個身位，放不下就不爬
+    const mates = [...perched].filter((o) => o !== a && o.perch && o.perch.id === e.id), gapOk = (x) => mates.every((o) => Math.abs(o.x - x) >= 110);
+    for (let i = 0; i < 12 && !gapOk(tx); i++) tx = lo + Math.random() * (hi - lo);
+    if (!gapOk(tx)) return false;
+    if (Math.abs(tx - a.x) < 70 && !mates.length) tx = a.x + 70 <= hi ? a.x + 70 + Math.random() * Math.min(60, hi - a.x - 70) : a.x - 70 >= lo ? a.x - 70 : (lo + hi) / 2;
     const all = new Set(S.actors.values()), inside = () => a.x >= e.x1 + 20 && a.x <= e.x2 - 20;
     const job = a.walkJob(S.clamp(tx, lo, hi), { name: 'climb', noPause: true, gait: 'hop', cursorOk: true, y: e.y, ignore: all,
       onArrive: () => {
@@ -48,7 +52,7 @@
     return true;
   }
   function land(a, e) {
-    a.perch = { id: e.id, dx: a.x - e.wl, y: e.y, since: performance.now() };
+    a.perch = { id: e.id, dx: a.x - e.wl, y: e.y, since: performance.now(), lx: a.x, ly: a.y };
     perched.add(a);
     a.home = a.x; a.homeY = a.y;
     a.nextAt = performance.now() + 35000 + Math.random() * 45000;              // 在上面待一陣子再走
@@ -85,13 +89,19 @@
         const p = a.perch;
         if (!p || !S.actors.has(a.id) || a.inPouch || a.releasing) { leave(a); continue; }
         if (a.dragging) { leave(a); continue; }                                  // 被主人拎走
-        if (a.job && (a.job.name === 'walk' || a.job.name === 'social' || a.job.name === 'relayGet' || a.job.name === 'pickup' || a.job.name === 'toLayer' || a.job.name === 'askGift')) { leave(a); continue; }   // 自己走掉了
+        if (a.job && (a.job.name === 'walk' || a.job.name === 'visit' || a.job.name === 'hide' || a.job.name === 'fetch' || a.job.name === 'social' || a.job.name === 'relayGet' || a.job.name === 'pickup' || a.job.name === 'toLayer' || a.job.name === 'askGift')) { leave(a); continue; }   // 自己走掉了
         if (list === null) continue;                                             // 視窗清單暫時沒有：先不動
+        // 牠自己動了（讓位、小跳）：換了高度＝走掉了；還在同一條上緣就照牠的新位置，不要拉回去
+        if (Math.abs(a.x - p.lx) > 2 || Math.abs(a.y - p.ly) > 2) {
+          if (Math.abs(a.y - p.y) > 14) { leave(a); continue; }
+          const e0 = list.find((x) => x.id === p.id); if (e0) p.dx = a.x - e0.wl;
+          p.lx = a.x; p.ly = a.y;
+        }
         const nx = p.dx, e = list.find((x) => x.id === p.id && x.wl + nx >= x.x1 - 6 && x.wl + nx <= x.x2 + 6);
         if (!e || !fit({ ...e, x1: e.x1 - 200, x2: e.x2 + 200 }) || e.wl + nx < 20 || e.wl + nx > innerWidth - 20) { fall(a); continue; }
         const tx = e.wl + nx, moved = Math.hypot(tx - a.x, e.y - a.y);
         if (moved < 1) continue;
-        a.x = tx; a.y = e.y; p.y = e.y; a.home = a.x; a.homeY = a.y; a.place();
+        a.x = tx; a.y = e.y; p.y = e.y; p.lx = a.x; p.ly = a.y; a.home = a.x; a.homeY = a.y; a.place();
         if (moved > 70 && performance.now() - (p.saidAt || 0) > 4000) { p.saidAt = performance.now(); a.say(pick(['哇，抓緊！', '慢一點啦～', '要去哪裡呀？', '好晃！']), { ms: 1400 }); }
         S.reportRectsThrottled ? S.reportRectsThrottled() : S.reportRects();
       } catch (err) { leave(a); } }                                           // 這隻出錯：讓牠離開，別的照常

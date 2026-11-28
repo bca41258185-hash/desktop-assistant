@@ -298,7 +298,7 @@
 
   // ---- 名額：同時在動（L4–L7）的隻數 ----------------------------------------------
   // 一起互動的一對（L5）只算 1 個名額：只算發起的那隻
-  S.movingCount = () => { let n = 0; for (const a of S.actors.values()) if (a.layer >= 4 && a.layer <= 7 && !(a.job && a.job.name === 'social' && !a.job.isInit)) n++; return n; };
+  S.movingCount = () => { let n = 0; for (const a of S.actors.values()) if (a.layer >= 4 && a.layer <= 7 && !(a.job && (a.job.name === 'follow' || (a.job.name === 'social' && !a.job.isInit)))) n++; return n; };   // 小袋鼠跟著媽媽不算名額
   // 有球停下來在等主人撿：散步先讓位（L4 優先拿名額）
   S.fetchWaiting = () => { for (const b of S.balls) if (b.stopped && !b.picked && b.owner.layer > 4) return true; return false; };
 

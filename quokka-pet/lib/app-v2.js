@@ -827,12 +827,14 @@ function start() {
   const perf = createPerfSender({ getSaver: () => data.settings.saver, isOnBattery: () => powerMonitor.isOnBatteryPower(), send: (p) => stage.send('stage:perf', p) });
   const sendPerf = (force = false) => perf.update(force);
   powerMonitor.on('on-battery', () => sendPerf());           // 拔掉電源 → 30 格
+  let resendLoad = null;
   // 看電腦現在忙不忙（整台的 CPU 使用率，每 5 秒看一次、取平滑值）：
   //   閒（<35%）→ 四隻同時自己做動作、動得比較勤，偶爾全員；普通 → 兩隻；很忙（>70%）→ 一隻；用電池時不算閒。幀率不動。
   {
     const os = require('os');
     const snap = () => os.cpus().reduce((a, c) => { const t = c.times; a.idle += t.idle; a.all += t.user + t.nice + t.sys + t.idle + t.irq; return a; }, { idle: 0, all: 0 });
     let prev = snap(), ema = null, level = 'normal', pending = null, sentAt = 0;
+    resendLoad = (wc) => { try { if (wc && !wc.isDestroyed()) wc.send('stage:load', { level, cpu: Math.round(ema || 0) }); } catch (e) { /* 舞台不在就算了 */ } };
     const loadTimer = setInterval(() => {
       const cur = snap(), dAll = cur.all - prev.all, use = dAll > 0 ? 100 * (1 - (cur.idle - prev.idle) / dAll) : 0; prev = cur;
       ema = ema == null ? use : ema * .6 + use * .4;
@@ -874,6 +876,7 @@ function start() {
     e.sender.send('stage:settings', data.settings);
     sendPerf(true);                                   // 舞台（重新）載入好：一定補送目前的幀率
     sendMachine(e.sender);
+    if (resendLoad) resendLoad(e.sender);            // 舞台（重新）載入好：補送電腦忙不忙
     for (const r of data.reminders) if (r.ringing) e.sender.send('q:alert', { qid: r.owner, reminderId: r.id, text: r.text });
     stageReady = true;
     const backlog = stageBacklog.splice(0);
@@ -1212,7 +1215,7 @@ function start() {
     if (process.platform !== 'win32' || !(app.isPackaged || process.env.QUOKKA_SHORTCUT_TEST)) return;
     try {
       const lnk = path.join(process.env.QUOKKA_SHORTCUT_TEST || app.getPath('desktop'), '庫卡助理.lnk');
-      const want = { target: process.execPath, cwd: path.dirname(process.execPath), icon: path.join(ROOT, 'assets', 'icon.ico'), iconIndex: 0, description: '庫卡助理：桌面上的短尾矮袋鼠' };
+      const want = { target: process.execPath, cwd: path.dirname(process.execPath), icon: path.join(ROOT, 'assets', 'icon.ico'), iconIndex: 0, args: '', description: '庫卡助理：桌面上的短尾矮袋鼠' };
       if (fs.existsSync(lnk)) {
         let cur = null; try { cur = shell.readShortcutLink(lnk); } catch (e) { /* 讀不到就不動它 */ }
         if (cur && (cur.target !== want.target || cur.icon !== want.icon)) shell.writeShortcutLink(lnk, 'update', want);
