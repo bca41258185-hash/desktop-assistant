@@ -620,6 +620,7 @@
   };
   F.pouchNow = function (j, mom) {
     if (j.inPouch) return;
+    if (j.bubble && j.bubble.kind === 'say') j.bubble.hide();              // 進袋子時話還沒講完：泡泡一起收掉
     if (j.job) { const job = j.job; j.job = null; job.interrupt && job.interrupt('pouch'); j.hideLive(); j.setLayer(8); }
     j.pouching = false; j.inPouch = true; j.depth = 0; j.place();
     if (mom && !mom.attach.carryingJoey && !pouchJoeys.get(mom.id)) { mom.carried = j; mom.attach.carryingJoey = true; }

@@ -181,7 +181,7 @@ function start() {
     for (const ev of ['restore', 'show', 'focus']) panel.on(ev, resync);
     // 使用者自己拉過大小：記下來，下次照他的
     const win = panel;
-    win.on('resized', () => { if (win.isDestroyed() || win.isMaximized() || win.isMinimized()) return; const [w, h] = win.getSize(); data.settings.panelSize = { w, h }; store.save(); });
+    win.on('resized', () => { if (win.isDestroyed() || win.isMaximized() || win.isMinimized()) return; const [w, h] = win.getSize(); if (h >= screen.getDisplayMatching(win.getBounds()).workArea.height - 8) return;   /* 貼齊螢幕半邊（整個高度）：不記 */ data.settings.panelSize = { w, h }; store.save(); });
   }
   // 只有面板開著、看得到時才傳資料給它
   const panelLive = () => panel && !panel.isDestroyed() && panel.isVisible();
@@ -671,7 +671,7 @@ function start() {
     const token = newId('u'); undoBox.set(token, { kind, it, i });
     // 最後一次刪除後 5 秒內都可以復原：連續刪好幾項時，前面幾項的期限一起往後延（清單的提示條是累計的）
     for (const [tk, u] of undoBox) { clearTimeout(u.timer); u.timer = setTimeout(() => undoBox.delete(tk), 5000); }
-    while (undoBox.size > 30) undoBox.delete(undoBox.keys().next().value);
+    while (undoBox.size > 200) undoBox.delete(undoBox.keys().next().value);
     changed();
     return { ok: true, undoToken: token };
   });
@@ -681,7 +681,11 @@ function start() {
     if (!qById(u.it.owner)) u.it.owner = data.settings.defaultOwner;
     if (u.kind === 'stock' && data.stocks.some((x) => x.owner === u.it.owner && x.symbol === u.it.symbol)) return { ok: true };   // 刪掉後又加了同一檔：不要變兩個
     const list = data[KINDS[u.kind]];
-    if (!qById(u.it.owner)) u.it.owner = data.settings.defaultOwner;
+    // 接手的那隻已經滿了（原本負責的被放生、項目改交給預設那隻時會發生）：換一隻放得下的
+    if (!(u.kind === 'task' && u.it.done) && !(u.kind === 'reminder' && spent(u.it)) && countOf(u.kind, u.it.owner) >= LIM[u.kind]) {
+      const other = data.quokkas.find((q) => romance.canOwnTasks(q) && countOf(u.kind, q.id) < LIM[u.kind] && !(u.kind === 'stock' && data.stocks.some((x) => x.owner === q.id && x.symbol === u.it.symbol)));
+      if (other) u.it.owner = other.id;
+    }
     list.splice(Math.min(u.i, list.length), 0, u.it);
     if (u.kind === 'folder') watchFolder(u.it);
     if (u.kind === 'stock') syncWatchlist();

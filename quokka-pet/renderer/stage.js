@@ -95,9 +95,15 @@
   // ---- 工作事件 ------------------------------------------------------------------
   const KINDS = new Set(['task-added', 'task-done', 'stock', 'folder', 'missed', 'note', 'birth']);
   api.onEvent((p) => {
-    const a = p && actorOf(p.qid);
+    let a = p && actorOf(p.qid);
     if (!a || !KINDS.has(p.kind)) return;
-    a.event(p.kind, p.payload && typeof p.payload === 'object' ? p.payload : {}, p.prio);
+    const pl = p.payload && typeof p.payload === 'object' ? p.payload : {};
+    // once：這句只有現在說才有意義（藏起來之前那句）。指定的那隻沒空就換一隻閒著的說
+    if (pl.once) {
+      const free = (x) => x.mode === 'awake' && !x.job && !x.dragging && !x.inPouch && !x.isFollow && !x.releasing && !(x.alerts && x.alerts.length);
+      if (!free(a)) a = [...S.actors.values()].find(free) || a;
+    }
+    a.event(p.kind, pl, p.prio);
   });
   api.onAlert((p) => { const a = p && actorOf(p.qid); if (a && p.reminderId != null) a.alert(String(p.reminderId), p.text); });
   api.onAlertClear((p) => {

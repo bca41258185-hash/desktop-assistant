@@ -61,11 +61,12 @@
     }
     return false;
   }
+  let wigAt = 0;                                                         // 上次晃是什麼時候（游標停著不要一直晃）
   const wiggle = () => { el.classList.remove('wiggle'); void el.offsetWidth; el.classList.add('wiggle'); };
   async function open() {
     clearTimeout(openT); openT = 0;
     if (fan || el.hidden) return;
-    if (hitsAlert()) { wiggle(); return; }
+    if (hitsAlert()) { if (performance.now() - wigAt > 4000) { wigAt = performance.now(); wiggle(); } return; }
     fan = { el: document.createElement('div'), btns: [] };
     fan.el.className = 'basket-fan';
     fan.el.innerHTML = ITEMS.map(([k, ic, nm]) => `<button type="button" class="bk-it" data-item="${k}" title="${nm}：按住拖給庫卡，或甩出去"><span>${ic}</span><i></i><em class="bk-lab">${nm}</em></button>`).join('');
