@@ -115,7 +115,7 @@
     // 從矮袋鼠移到捷徑中間的空隙：給一點時間
     if ((fan || loading) && !hideTimer) hideTimer = setTimeout(() => { hideTimer = 0; if (!actorOrFan(mx, my)) { loading = ''; hide(); } }, HIDE_MS);
   }
-  const actorOrFan = (x, y) => { const a = actorAt(x, y); return (a && fan && a.id === fan.qid) || (fan && fan.rects.some((r) => inRect(r, x, y, 6))); };
+  const actorOrFan = (x, y) => { const a = actorAt(x, y); return (a && (fan ? a.id === fan.qid : a.id === loading)) ||(fan && fan.rects.some((r) => inRect(r, x, y, 6))); };
   document.addEventListener('mousemove', (e) => onMove(e.clientX, e.clientY), { passive: true });
   // 主行程送來的游標位置（舞台穿透時 mousemove 不一定到得了）
   if (S.api.onCursor) S.api.onCursor((p) => { if (p && (fan || hideTimer || showTimer)) onMove(p.x, p.y); });

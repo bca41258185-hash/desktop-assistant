@@ -384,7 +384,7 @@
       if (tries >= 2 || S.reduceMotion) { api.socialAbort(p.pairId, p.a, 'user'); return null; }
       const tx = S.clamp(I0.x + (Math.sign(O0.x - I0.x) || 1) * 60 * I0.k, 60, innerWidth - 60);
       let settled = false;
-      const job = I0.walkJob(tx, { name: 'toLayer', noPause: true, gait: 'hop', cursorOk: true, y: O0.y,
+      const job = I0.walkJob(tx, { name: 'toLayer', noPause: true, gait: 'hop', cursorOk: true, y: O0.y, ignore: new Set([O0]),   // 要走到對方那一層：對方不算擋路
         onArrive: () => { if (settled) return; settled = true; setTimeout(() => S.startSocial({ ...p, _tries: tries + 1 }), 30); } });
       const int0 = job.interrupt;
       job.interrupt = (...x) => { if (int0) int0(...x); if (!settled) { settled = true; api.socialAbort(p.pairId, I0.id, 'user'); } };
