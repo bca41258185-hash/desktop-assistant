@@ -189,6 +189,7 @@ function start() {
   function showPanel(qid) {
     if (panel && !panel.isDestroyed() && panel.webContents.isCrashed()) { try { panel.destroy(); } catch (e) { /* 已經關了 */ } panel = null; }
     if (!panel || panel.isDestroyed()) createPanel(qid);
+    try { if (hideSoon) { clearTimeout(hideSoon); hideSoon = null; } } catch (e) { /* 還沒初始化 */ }   // 正要藏起來時開清單：不藏了
     const go = () => { panel.show(); panel.focus(); if (qid) panel.webContents.send('panel:select', { qid }); };
     if (panel.webContents.isLoading()) panel.webContents.once('did-finish-load', go); else go();
   }
@@ -677,6 +678,8 @@ function start() {
   ipcMain.handle('item:undo', (e, token) => {
     const u = undoBox.get(token); if (!u) return { ok: false };
     clearTimeout(u.timer); undoBox.delete(token);
+    if (!qById(u.it.owner)) u.it.owner = data.settings.defaultOwner;
+    if (u.kind === 'stock' && data.stocks.some((x) => x.owner === u.it.owner && x.symbol === u.it.symbol)) return { ok: true };   // 刪掉後又加了同一檔：不要變兩個
     const list = data[KINDS[u.kind]];
     if (!qById(u.it.owner)) u.it.owner = data.settings.defaultOwner;
     list.splice(Math.min(u.i, list.length), 0, u.it);
@@ -918,15 +921,17 @@ function start() {
   });
   // 第一次使用（全新、沒有設定檔）：舞台準備好後自動打開一次清單，第一隻說一句怎麼用。只做一次（settings.welcome）
   let greeted = data.settings.welcome !== 'pending';
+  let welcoming = false, greetEnd = 0;                   // greetEnd：歡迎那句講到什麼時候
   const afterGreet = [];                                 // 要接在歡迎那句後面說的（桌面捷徑）：不和它疊在一起
   function welcome() {
-    if (data.settings.welcome !== 'pending') return;
-    data.settings.welcome = 'done'; store.save();
+    if (data.settings.welcome !== 'pending' || welcoming) return;
+    welcoming = true;                                    // 舞台重新載入不重複
     setTimeout(() => {
+      data.settings.welcome = 'done'; store.save();      // 真的說了才算（還沒說就結束程式：下次再歡迎）
       const q = firstQ();
       try { showPanel(q.id); } catch (e) { console.error('打開清單失敗:', e.message); }
       event(q.id, 'note', { text: WELCOME_LINE, ms: 8000 });
-      greeted = true;
+      greeted = true; greetEnd = Date.now() + 8300;
       setTimeout(() => { for (const f of afterGreet.splice(0)) f(); }, 8300);   // 歡迎那句停 8 秒，講完才接下一句
     }, 1500);                                            // 等牠們站好再說
   }
@@ -1220,10 +1225,10 @@ function start() {
   // 藏起來：先讓被點的那隻（從系統匣按的就是預設那隻）說一句怎麼叫回來，約 2.5 秒後才真的藏
   let hideSoon = null;
   function requestHide(qid) {
-    const who = (qById(qid) || firstQ()).id;
+    const q0 = qById(qid), who = (q0 && romance.canOwnTasks(q0) ? q0 : firstQ()).id;   // 小袋鼠不會報告：換預設那隻說
     if (data.reminders.some((r) => r.ringing)) { event(who, 'note', { text: '有提醒在響，先按「知道了」再藏起來喔' }); return false; }
     if (!stageVisible || hideSoon) return false;
-    event(who, 'note', { text: HIDE_LINE });
+    event(who, 'note', { text: HIDE_LINE, once: true });           // once：藏之前沒說出口就算了，回來不要補說
     hideSoon = setTimeout(() => { hideSoon = null; if (!data.reminders.some((r) => r.ringing)) hideAll(30); }, 2600);   // 這 2.6 秒內開始響的：不藏
     return true;
   }
@@ -1308,7 +1313,7 @@ function start() {
           data.settings.shortcutMade = true; store.save();
           // 告訴使用者桌面多了一個捷徑；第一次使用的歡迎還沒說就排在它後面（同一隻的話會排隊，不會兩句疊在一起）
           const say = () => event(firstQ().id, 'note', { text: SHORTCUT_LINE });
-          if (greeted) say(); else afterGreet.push(say);
+          if (!greeted) afterGreet.push(say); else if (greetEnd > Date.now()) setTimeout(say, greetEnd - Date.now()); else say();
         }
       }
     } catch (e) { /* 捷徑建不出來不影響使用 */ }

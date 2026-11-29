@@ -42,10 +42,15 @@
     // 籃子在右邊就往左上展開，在左邊往右上；只往上排（最低的那顆和籃子同高，不會掉到螢幕下緣外）。
     // 籃子被搬到螢幕頂端附近、上面放不下時才改成往下
     const right = cx > innerWidth / 2, a0 = right ? 176 : 4, a1 = right ? 75 : 105, up = cy - R - 30 >= 0 ? 1 : -1;
-    return ITEMS.map((_, i) => {
+    const pts = ITEMS.map((_, i) => {
       const t = ITEMS.length > 1 ? i / (ITEMS.length - 1) : 0, a = (a0 + (a1 - a0) * t) * Math.PI / 180;
       return { x: cx + Math.cos(a) * R, y: cy - up * Math.sin(a) * R, ux: Math.cos(a), uy: -up * Math.sin(a) };
     });
+    // 籃子貼著左右邊時最後一顆會超出螢幕：整個扇形推回來
+    const lo = Math.min(...pts.map((q) => q.x)) - 28, hi = Math.max(...pts.map((q) => q.x)) + 28;
+    const dx = lo < 4 ? 4 - lo : hi > innerWidth - 4 ? innerWidth - 4 - hi : 0;
+    if (dx) for (const q of pts) q.x += dx;
+    return pts;
   }
   // 提醒氣泡（有「知道了／5 分後」按鈕）優先：道具會壓到它的時候不打開，籃子晃一下表示現在不行
   function hitsAlert() {

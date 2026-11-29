@@ -302,7 +302,15 @@
       if (el) { el.focus({ preventScroll: true }); if (sel && el.setSelectionRange) try { el.setSelectionRange(sel[0], sel[1]); } catch (e) { /* 不是文字框 */ } }
     }
   }
+  // 重畫途中又被叫到（換掉正在編輯的欄位時瀏覽器會補發 change）：等這次畫完再畫一次，不要畫到一半又重畫
+  let rendering = false, renderAgain = false;
   function render() {
+    if (rendering) { renderAgain = true; return; }
+    rendering = true;
+    try { render0(); } finally { rendering = false; }
+    if (renderAgain) { renderAgain = false; render(); }
+  }
+  function render0() {
     keepFocus(() => {
       document.documentElement.dataset.motion = S.settings.reducedMotion || 'system';
       pruneAvatars();
@@ -542,7 +550,7 @@
       <div class="set-row"><span class="set-l">股價漲跌多少要反應</span>${seg('stockStepPct', [[1, '1%'], [2, '2%'], [3, '3%']], st.stockStepPct || 1, '股價漲跌多少要反應')}</div>
       <div class="set-row"><span class="set-l">提醒念出來</span>${sw('reminderVoice', st.reminderVoice, '提醒念出來')}</div>
       <div class="set-row"><label class="set-l" for="awayMin">我離開多久後庫卡去休息<small>（1–120 分鐘）</small></label>
-        <span class="num"><input type="number" id="awayMin" min="1" max="120" step="1" value="${esc(ui.awayErr && ui.awayDraft != null ? ui.awayDraft : st.awayMinutes || 5)}" data-fk="set:away" aria-describedby="awayErr"${ui.awayErr ? ' aria-invalid="true"' : ''}> 分鐘</span></div>
+        <span class="num"><input type="number" id="awayMin" min="1" max="120" step="1" value="${esc(ui.awayDraft != null ? ui.awayDraft : st.awayMinutes || 5)}" data-fk="set:away" aria-describedby="awayErr"${ui.awayErr ? ' aria-invalid="true"' : ''}> 分鐘</span></div>
       <p class="err set-err" id="awayErr" role="alert">${esc(ui.awayErr)}</p>
       <div class="set-row col"><span class="set-l">散步</span>${seg('walk', [['home', '家附近'], ['screen', '整個螢幕'], ['off', '不散步']], st.walk || 'home', '散步範圍')}</div>
       <div class="set-row"><span class="set-l">談戀愛</span>${sw('romance', romance, '談戀愛')}</div>
@@ -801,6 +809,7 @@
       // 放不下的（轉過去會超過每隻的上限）先標出來、不能選；主行程會再檢查一次
       const full = new Set(others.filter((o) => wouldOverflow(q.id, o.id)).map((o) => o.id));
       const firstOk = others.find((o) => !full.has(o.id));
+      const pick = ui.xfer && (ui.xfer === 'delete' || others.some((o) => o.id === ui.xfer && !full.has(o.id))) ? ui.xfer : firstOk ? firstOk.id : 'delete';
       const verb = releasing ? '放生' : '刪除';
       // 伴侶、身邊的小袋鼠會受影響：先講清楚（懷孕另外再問主行程一次，以主行程為準）
       const mate = relationsOf(q.id).find((r) => r.couple), kids = joeysOf(q);
@@ -814,8 +823,8 @@
         ${warns.map((w) => `<p class="warn">⚠ ${w}</p>`).join('')}
         ${n ? `<p><b>${esc(q.name)}</b>負責的 ${n} 件事要交給誰？</p>
           <div class="radio-list" role="radiogroup" aria-label="交給誰">
-          <label class="radio"><input type="radio" name="xfer" value="delete"${firstOk ? '' : ' checked'}> 不交給誰，一起刪除</label>
-          ${others.map((o) => `<label class="radio${full.has(o.id) ? ' is-full' : ''}"><input type="radio" name="xfer" value="${esc(o.id)}"${o === firstOk ? ' checked' : ''}${full.has(o.id) ? ' disabled' : ''}> ${avatar(o, 'sm')} ${esc(o.name)}${full.has(o.id) ? '（放不下了）' : ''}</label>`).join('')}</div>`
+          <label class="radio"><input type="radio" name="xfer" value="delete"${pick === 'delete' ? ' checked' : ''}> 不交給誰，一起刪除</label>
+          ${others.map((o) => `<label class="radio${full.has(o.id) ? ' is-full' : ''}"><input type="radio" name="xfer" value="${esc(o.id)}"${o.id === pick ? ' checked' : ''}${full.has(o.id) ? ' disabled' : ''}> ${avatar(o, 'sm')} ${esc(o.name)}${full.has(o.id) ? '（放不下了）' : ''}</label>`).join('')}</div>`
         : releasing ? '' : `<p>確定要刪除<b>${esc(q.name)}</b>嗎？</p>`}
         ${ui.gearMsg ? `<p class="err" role="alert">${esc(ui.gearMsg)}</p>` : ''}
         <p class="note">${releasing ? '放生後牠會離開桌面，過一陣子寄明信片回來；想牠的話，回信就可以請牠回來。' : '刪除庫卡不能復原。'}</p>
@@ -1152,10 +1161,10 @@
     // 連續刪好幾項：提示條累計，按一次「復原」全部還原。主行程每一筆只保留 5 秒，過期的就從累計裡拿掉
     const u = { k, token: res.undoToken, text: `已刪除${KIND_NAME[kind]}「${itemLabel(kind, it)}」` };
     undoList.push(u);
-    setTimeout(() => { const i = undoList.indexOf(u); if (i >= 0) { undoList.splice(i, 1); if (undoList.length) undoToast(false); } }, UNDO_MS - 200);
+    clearTimeout(undoExpire); undoExpire = setTimeout(() => { undoList.length = 0; }, UNDO_MS - 200);   // 和主行程一樣：最後一次刪除後才一起到期
     undoToast(true);
   }
-  const undoList = [];
+  const undoList = []; let undoExpire = 0;
   function undoToast(fresh) {
     if (!undoList.length) return;
     const text = undoList.length > 1 ? `已刪除 ${undoList.length} 項` : undoList[0].text;
@@ -1249,6 +1258,7 @@
     render();
   }
   // 改名欄打了字、沒按「改名」就關掉（收起、換一隻看、Esc…）：名字沒問題就直接存，有問題就說為什麼沒改
+  window.addEventListener('beforeunload', () => { try { flushRename(); } catch (e) { /* 關視窗時存不到就算了 */ } });   // 按視窗的 ✕ 關掉也要存
   function flushRename() {
     const q = qById(ui.sel), draft = ui.nameDraft;
     ui.nameDraft = null;
@@ -1430,7 +1440,7 @@
       case 'regenAsk': ui.gearMode = 'regen'; render(); break;
       case 'regenGo': doRegen(); break;
       case 'delAsk': case 'releaseAsk': {
-        ui.gearMode = b.dataset.act === 'delAsk' ? 'delete' : 'release'; ui.gearMsg = null; ui.delWarn = null; render();
+        ui.gearMode = b.dataset.act === 'delAsk' ? 'delete' : 'release'; ui.xfer = null; ui.gearMsg = null; ui.delWarn = null; render();
         showConfirm();
         const qid = ui.sel;
         if (api.deleteWarning) api.deleteWarning({ qid }).then((r) => { if (ui.sel === qid && ui.gearMode && r && r.warning) { ui.delWarn = r.warning; render(); showConfirm(); } }).catch(() => {});
@@ -1492,6 +1502,7 @@
   });
 
   document.addEventListener('input', (e) => {
+    if (e.target.id === 'awayMin') ui.awayDraft = e.target.value;      // 打到一半遇到資料更新重畫：字要留著
     const t = e.target;
     if (t.classList.contains('edit-in')) ui.editDraft = t.value;
     if (t.id === 'newName' && ui.adding) { ui.adding.name = t.value; }
@@ -1501,8 +1512,10 @@
   });
   document.addEventListener('change', (e) => {
     const t = e.target;
+    if (t.name === 'xfer') { ui.xfer = t.value; return; }           // 放生時交給誰：記著，資料更新重畫時不要跳回第一個
     if (t.id === 'gAcc') doAccessory(t.value);
     else if (t.id === 'awayMin') {
+      if (rendering) return;                                      // 重畫時欄位被換掉而補發的：不是使用者改完了，不存
       // 超出範圍不要默默改掉：留著使用者打的字，在欄位下面說明範圍，等改對了才存
       const v = Number(t.value);
       if (t.value.trim() === '' || !Number.isInteger(v) || v < 1 || v > 120) {

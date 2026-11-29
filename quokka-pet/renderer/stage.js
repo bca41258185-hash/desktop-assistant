@@ -173,6 +173,7 @@
     document.body.classList.toggle('hidden', h);
     S.mode = h ? 'hidden' : (sleepNow ? 'asleep' : 'awake');
     if (h) for (const a of S.actors.values()) a.cancelDrag && a.cancelDrag();
+    if (h) for (const a of S.actors.values()) { a.queue = a.queue.filter((it) => !(it.list || []).some((p) => p && p.once)); if (a.bubble && a.bubble.kind === 'say') a.bubble.hide(); }   // 藏之前來不及說的那句：丟掉
     for (const a of S.actors.values()) a.setMode(S.mode);
     if (!h) for (const a of S.actors.values()) if (a.alerts.length) a.startRing();   // 回來時補上提醒氣泡
     // 藏起來期間累積的報告：顯示出來後錯開 0.8 秒講（最多 5 隻先講，其他晚一點）
@@ -212,7 +213,7 @@
     for (const a of S.actors.values()) {
       const top = Math.min(innerHeight - 4, (a.h || 220) + 8);                  // 最高只能站到整隻還看得到的地方
       if (a.job && a.layer > 1 && !a.releasing) { try { S.failJob(a); } catch (e) { /* 收尾失敗就算了 */ } }
-      const onFloor = a.y >= lastH - 8;
+      const onFloor = a.y >= Math.min(lastH, innerHeight) - 8;     // 動作中的那隻可能已經被夾進新高度：也算在地上
       a.y = onFloor ? innerHeight - 4 : S.clamp(a.y + dy, top, innerHeight - 4);
       if (a.homeY != null && isFinite(a.homeY)) a.homeY = S.clamp(a.homeY + dy, top, innerHeight - 4);
       const half = Math.max(20, (a.w || 0) * .32);

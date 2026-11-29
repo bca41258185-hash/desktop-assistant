@@ -153,12 +153,13 @@
       const isSay = this.kind === 'say';
       const fanTop = isSay && S.Shortcuts && S.Shortcuts.topOf ? S.Shortcuts.topOf(a.id) : null;
       let left = S.clamp(a.x - bw / 2, 8, Math.max(8, innerWidth - bw - 8)), top = headTop - bh - 12, side = '';
-      if (fanTop != null) top = Math.max(8, Math.min(top, fanTop - bh - TAIL));
-      else if (top < 8) {
+      const aboveFan = fanTop != null ? fanTop - bh - TAIL : null;
+      if (aboveFan != null && aboveFan >= 8) top = Math.min(top, aboveFan);
+      else if (top < 8 || fanTop != null) {                              // 上面（或扇形上面）放不下：改放旁邊
         const half = a.w * .3 + 16, roomR = innerWidth - 8 - (a.x + half), roomL = a.x - half - 8;
         side = roomR >= bw || roomR >= roomL ? 'r' : 'l';
         left = S.clamp(side === 'r' ? a.x + half : a.x - half - bw, 8, Math.max(8, innerWidth - bw - 8));
-        top = S.clamp(py - 125 * a.k - bh / 2, 8, Math.max(8, innerHeight - bh - 8));
+        top = S.clamp(fanTop != null ? py - bh - 6 : py - 125 * a.k - bh / 2, 8, Math.max(8, innerHeight - bh - 8));   // 扇形開著：放低到身體旁邊，避開頭旁邊的捷徑
       }
       const box = isSay && S.Basket && S.Basket.fanBox ? S.Basket.fanBox() : null;
       if (box && overlap(left, top, bw, bh, box)) top = Math.max(8, box.y - bh - TAIL);

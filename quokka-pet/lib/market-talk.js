@@ -148,7 +148,7 @@
       .replace('漲停鎖住了', '目前漲到漲停價').replace('跌停鎖住了', '目前跌到跌停價') : t);     // 盤中還沒收，不能說「鎖住」
     const say = (s, i) => {
       const d = SIG[s.id], easy = plain && PLAIN[s.id];
-      const fact = live(d.fact(s)), extra = use === 'fact' ? '' : (use === 'sport' && d.sport && !easy) || d.leaf;   // 白話版：有術語的訊號一律用生活比喻（球場版會講「三條線」）
+      const fact = live(d.fact(s)), extra = use === 'fact' ? '' : (use === 'sport' && !easy && d.sport) || d.leaf;   // 白話版：有術語的訊號一律用生活比喻（球場版會講「三條線」）
       const hedge = i === 0 && extra && who.hedge ? who.hedge : '';
       let line = easy ? (extra ? `${hedge}${extra}。` : `${easy}${s.id === 'gapUp' || s.id === 'gapDown' ? ` ${f1(Math.abs(s.gap))}%` : ''}。`)
         : extra ? `${fact}：${hedge}${extra}。` : `${fact}。`;
