@@ -5,6 +5,26 @@
 (function () {
   const S = window.Stage;
 
+  // ---- 顯示中的氣泡互相讓位 ----------------------------------------------------------------
+  //   後出現的往上推開、畫在最上層；提醒氣泡永遠在最上面，而且不為說話氣泡讓位。
+  //   提醒氣泡上有按鈕，位置要穩（游標移過去的途中不能跑掉）：所以它不為捷徑／道具扇形讓位，
+  //   改成扇形讓它——那隻響鈴時不浮出捷徑、道具籃的扇形會壓到提醒時不打開（stage-shortcuts.js、stage-basket.js）。
+  //   只在氣泡出現、消失、位置改變（或捷徑／道具扇形開關）時算一次，不是每格算。
+  const shown = [];
+  let seq = 0, inPass = false;
+  const TAIL = 14;                                                    // 疊在別的氣泡上方時留的空隙（含尾巴）
+  const order = () => shown.slice().sort((p, q) => (p.kind === 'alert' ? 0 : 1) - (q.kind === 'alert' ? 0 : 1) || p.seq - q.seq);
+  const before = (e, b) => (e.kind === 'alert') !== (b.kind === 'alert') ? e.kind === 'alert' : e.seq < b.seq;   // e 排在 b 前面＝b 要讓 e
+  const overlap = (l, t, w, h, r, m = 6) => l < r.x + r.w + m && l + w + m > r.x && t < r.y + r.h + m && t + h + m + 8 > r.y;
+  S.layoutBubbles = function () {
+    if (inPass) return;
+    inPass = true;
+    try {
+      let n = 0;
+      for (const b of order()) { b.el.style.zIndex = b.kind === 'alert' ? '' : String(20 + Math.min(19, n++)); b.place(true); }
+    } finally { inPass = false; }
+  };
+
   class Bubble {
     constructor(actor) {
       this.a = actor;
@@ -36,7 +56,7 @@
     say(text, { ms = 2600, tone = '', big = false } = {}) {
       if (this.kind === 'alert') return;                           // 響鈴中不蓋掉提醒
       clearTimeout(this.timer);
-      this.kind = 'say';
+      this.kind = 'say'; this.track(true);
       this.el.className = 'bubble say show' + (tone ? ' tone-' + tone : '') + (big ? ' big' : '');
       this.el.setAttribute('role', 'status');
       this.el.setAttribute('aria-live', 'polite');
@@ -51,7 +71,7 @@
         }
       } else this.textEl.textContent = S.str(text);
       this.btns.textContent = '';
-      this.measure(); this.place();
+      this.measure(); S.layoutBubbles();
       this.timer = setTimeout(() => this.hide('say'), ms);
     }
     // 提醒氣泡（規格 4.1）：同一隻同時有好幾個提醒在響 → 全部列出來，每一則各自有「知道了／5 分後」；
@@ -61,7 +81,7 @@
       if (!list.length) { this.hide('alert'); return; }
       clearTimeout(this.timer);
       const MAX_ROWS = 3, shown = list.slice(0, MAX_ROWS), more = list.length - shown.length;
-      this.kind = 'alert'; this.alertId = shown[0].reminderId; this.list = list;
+      this.kind = 'alert'; this.alertId = shown[0].reminderId; this.list = list; this.track(false);
       this.el.className = 'bubble alert show' + (list.length > 1 ? ' multi' : '');
       this.el.setAttribute('role', 'alertdialog');
       this.el.setAttribute('aria-live', 'assertive');
@@ -88,7 +108,9 @@
         }
         if (more > 0) { const m = document.createElement('div'); m.className = 'alert-more'; m.textContent = `還有 ${more} 則`; this.textEl.appendChild(m); }
       }
-      this.measure(); this.place();
+      this.measure(); S.layoutBubbles();
+      if (S.Shortcuts && S.Shortcuts.topOf && S.Shortcuts.topOf(this.a.id) != null) S.Shortcuts.hide();   // 牠的捷徑正開著：收起來，提醒優先
+      if (S.Basket && S.Basket.yieldToAlerts) S.Basket.yieldToAlerts();
       S.reportRects();
     }
     // 舊介面：一則
@@ -100,26 +122,69 @@
       this.kind = null; this.alertId = null; this.list = null;
       this.el.classList.remove('show', 'alert', 'multi');
       this.btns.textContent = '';
+      this.untrack();
       if (wasAlert) S.reportRects();
     }
+    // 記進「顯示中」的名單：fresh＝當成剛出現的（排到最上層）；提醒氣泡更新內容時維持原本的順序
+    track(fresh) {
+      const i = shown.indexOf(this);
+      if (i < 0) shown.push(this);
+      if (i < 0 || fresh) this.seq = ++seq;
+      this.side = null; this.px = null;                                // className 會被整個換掉：側邊尾巴的樣式要重新套
+    }
+    untrack() {
+      const i = shown.indexOf(this);
+      if (i < 0) return;
+      shown.splice(i, 1); this.el.style.zIndex = '';
+      S.layoutBubbles();                                               // 原本被牠推開的氣泡回到原位
+    }
     measure() { this.bw = this.el.offsetWidth; this.bh = this.el.offsetHeight; }
-    // 跟著庫卡：在頭上方置中；靠螢幕邊時往內推，尾巴仍指向庫卡
-    place() {
+    // 跟著庫卡：在頭上方置中；靠螢幕邊時往內推，尾巴仍指向庫卡。
+    //   · 牠的捷徑扇形展開時：說話氣泡放到扇形最上排的上方（收起後回原位）
+    //   · 上方放不下（站在螢幕頂端附近）：改放到旁邊（左右看哪邊有空間），尾巴改指向側面
+    //   · 說話氣泡和道具籃彈出的道具重疊、或任何氣泡和排在前面的氣泡重疊：往上推開
+    // 牠沒有移動、氣泡大小也沒變時直接跳過（force＝重排時一定重算）
+    place(force) {
       if (!this.kind) return;
-      const a = this.a, headTop = a.y - 168 * a.k + (a.dy || 0);
-      const left = S.clamp(a.x - this.bw / 2, 8, Math.max(8, innerWidth - this.bw - 8));
-      let top = headTop - this.bh - 12;
-      if (top < 8) top = 8;
+      const a = this.a, py = a.y + (a.dy || 0);
+      if (!force && a.x === this.px && py === this.py && a.k === this.pk) return;
+      this.px = a.x; this.py = py; this.pk = a.k;
+      const bw = this.bw, bh = this.bh, headTop = py - 168 * a.k;
+      const isSay = this.kind === 'say';
+      const fanTop = isSay && S.Shortcuts && S.Shortcuts.topOf ? S.Shortcuts.topOf(a.id) : null;
+      let left = S.clamp(a.x - bw / 2, 8, Math.max(8, innerWidth - bw - 8)), top = headTop - bh - 12, side = '';
+      if (fanTop != null) top = Math.max(8, Math.min(top, fanTop - bh - TAIL));
+      else if (top < 8) {
+        const half = a.w * .3 + 16, roomR = innerWidth - 8 - (a.x + half), roomL = a.x - half - 8;
+        side = roomR >= bw || roomR >= roomL ? 'r' : 'l';
+        left = S.clamp(side === 'r' ? a.x + half : a.x - half - bw, 8, Math.max(8, innerWidth - bw - 8));
+        top = S.clamp(py - 125 * a.k - bh / 2, 8, Math.max(8, innerHeight - bh - 8));
+      }
+      const box = isSay && S.Basket && S.Basket.fanBox ? S.Basket.fanBox() : null;
+      if (box && overlap(left, top, bw, bh, box)) top = Math.max(8, box.y - bh - TAIL);
+      if (shown.length > 1) {
+        const pri = shown.filter((e) => e !== this && e.left != null && before(e, this));
+        for (let n = 0; n <= pri.length; n++) {
+          const e = pri.find((o) => overlap(left, top, bw, bh, { x: o.left, y: o.top, w: o.bw, h: o.bh }));
+          if (!e || e.top - bh - TAIL < 8) break;                      // 再往上就出螢幕了：疊著（新的在上層）
+          top = e.top - bh - TAIL;
+        }
+      }
+      left = Math.round(left); top = Math.round(top);
+      const moved = left !== this.left || top !== this.top;
       this.left = left; this.top = top;
-      this.el.style.transform = `translate3d(${left.toFixed(0)}px, ${top.toFixed(0)}px, 0)`;
-      this.el.style.setProperty('--tail-x', S.clamp(a.x - left, 18, this.bw - 18).toFixed(0) + 'px');
+      if (side !== this.side) { this.side = side; this.el.classList.toggle('side-r', side === 'r'); this.el.classList.toggle('side-l', side === 'l'); }
+      if (moved) this.el.style.transform = `translate3d(${left}px, ${top}px, 0)`;
+      if (side) this.el.style.setProperty('--tail-y', S.clamp(py - 125 * a.k - top, 18, Math.max(18, bh - 18)).toFixed(0) + 'px');
+      else this.el.style.setProperty('--tail-x', S.clamp(a.x - left, 18, bw - 18).toFixed(0) + 'px');
+      if (moved && !inPass && shown.length > 1) S.layoutBubbles();     // 排在後面的氣泡跟著重排
     }
     // 提醒氣泡要能點：回報範圍（含一點邊距）
     clickRect() {
       if (this.kind !== 'alert') return null;
       return { id: this.a.id, kind: 'bubble', x: Math.round(this.left - 4), y: Math.round(this.top - 4), w: Math.round(this.bw + 8), h: Math.round(this.bh + 16) };
     }
-    destroy() { clearTimeout(this.timer); this.el.remove(); }
+    destroy() { clearTimeout(this.timer); this.kind = null; this.untrack(); this.el.remove(); }
   }
   S.Bubble = Bubble;
 

@@ -14,6 +14,7 @@
   const ROSTER_MAX = 6;                       // 名單最多直接顯示 6 隻，其他放進「更多…」（規格 7.1）
   const DONE_LINGER_MS = 3000;                // 完成的待辦劃線後停留 3 秒再移到「已完成」
   const UNDO_MS = 5000;                       // 刪除後 5 秒內可以復原
+  const DEL_GUARD_MS = 500;                   // 刪除後這段時間內 ✕ 不反應（下一列補上來，連點會誤刪）
   const PREGNANCY_MS = 27 * 60 * 1000;
   const POUCH_MS = 10 * 60 * 1000, FOLLOW_MS = 50 * 60 * 1000;
   const WD = ['日', '一', '二', '三', '四', '五', '六'];
@@ -32,7 +33,12 @@
   const ui = {
     sel: 'all',              // 'all' 或某隻的 id
     adding: null,            // 新增卡：{ traits, name, err }
-    gear: false,             // 這隻的 ⚙ 是否展開
+    gear: false,             // 這隻的「改名・飾品」是否展開
+    nameDraft: null,         // 改名欄打到一半的字（重畫時不會不見；關掉時還沒存就幫忙存）
+    delWarn: null,           // 主行程對放生這隻的警告（'pregnant'…）
+    awayErr: '',             // 「離開多久」填了超出範圍的數字時的說明
+    awayDraft: null,
+    remHold: new Map(),      // 剛切換開關的提醒 id → 切換前是否關著（排序先不動，免得那一列突然跳走）
     infoOpen: false,         // 資訊卡的「更多資訊」（個性、好感度）是否展開
     gearMode: null,          // null | 'delete' | 'regen'
     gearMsg: null,           // ⚙ 裡的錯誤訊息
@@ -121,10 +127,10 @@
     return days >= 3 || relationsOf(q.id).some((r) => r.friend || r.couple || (r.attracted && (r.love || 0) >= 20));
   }
   const genderTag = (q) => (genderShown(q) ? ` <span class="sex x" aria-label="${TR.GENDER_SPECIAL.name}" title="${TR.GENDER_SPECIAL.name}">${TR.GENDER_SPECIAL.sym}</span>` : '');
-  function traitLine(t, months) {
+  function traitLine(t, months, noSex) {
     if (!t) return '';
     const m = months != null ? months : t.ageMonths;
-    return [sexMark(t), ageText(m), `頭身長 ${Math.round(t.lengthCm)} cm`,
+    return [noSex ? '' : sexMark(t), ageText(m), `頭身長 ${Math.round(t.lengthCm)} cm`,
       (t.fur && t.fur.name ? t.fur.name + '色' : ''), archetypeName(t) && `個性：${archetypeName(t)}`,
       `飾品：${TR.accessoryName(t.accessory)}`].filter(Boolean).join('・');
   }
@@ -159,6 +165,8 @@
     };
   }
   const total = (c) => c.task + c.reminder + c.stock + c.folder;
+  // 頭像上的紅色數字：只算等你處理的事（未完成的待辦＋響鈴中或錯過的提醒）；股票、捷徑不是待處理的事
+  const todoCount = (owner) => counts(owner).task + itemsOf('reminder', owner).filter((r) => isRinging(r) || isMissed(r)).length;
   // 每隻的上限（和主行程 lib/store.js LIMITS 一樣）；響過的一次性提醒、已完成的待辦不佔名額
   const LIM = { task: 50, reminder: 30, stock: 20, folder: 50 };
   const spentRem = (r) => r.enabled === false && r.rule && r.rule.type === 'once' && !!r.lastFiredAt && !isRinging(r);
@@ -310,8 +318,8 @@
 
   // ---- 名單 ------------------------------------------------------------------
   function chip(q, small) {
-    const c = total(counts(q.id));
-    const sel = ui.sel === q.id;
+    const c = todoCount(q.id);
+    const sel = framed(q.id);
     const marks = [];
     if (hasCouple(q.id)) marks.push('<span class="mark heart" aria-hidden="true">♥</span>');
     else if (flirtWith(q.id)) marks.push('<span class="mark flirt" aria-hidden="true">♡</span>');
@@ -323,12 +331,14 @@
     }
     const label = small
       ? `小袋鼠 ${q.name}（點一下取名字）`
-      : `${q.name}${c ? `，盯著 ${c} 件事` : ''}${hasCouple(q.id) ? '，有伴侶' : flirtWith(q.id) ? '，曖昧中' : hasFriend(q.id) ? '，有好朋友' : ''}${q.pregnancy ? '，懷孕中' : ''}`;
+      : `${q.name}${c ? `，${c} 件事等你處理` : ''}${hasCouple(q.id) ? '，有伴侶' : flirtWith(q.id) ? '，曖昧中' : hasFriend(q.id) ? '，有好朋友' : ''}${q.pregnancy ? '，懷孕中' : ''}`;
     return `<button type="button" class="chip${small ? ' joey' : ''}${sel ? ' sel' : ''}" data-act="sel" data-q="${esc(q.id)}"
       ${small ? '' : `data-drop="${esc(q.id)}"`} data-fk="chip:${esc(q.id)}" aria-pressed="${sel}" aria-label="${esc(label)}" title="${esc(label)}">
       <span class="chip-av">${avatar(q)}${!small && c ? `<span class="badge" aria-hidden="true">${c > 99 ? '99+' : c}</span>` : ''}${marks.join('')}${preg}</span>
       <span class="chip-name">${esc(q.name)}</span></button>`;
   }
+  // 名單一次只框一個：開著「全部設定」不框、開著「新增」或「更多…」只框那一顆
+  const framed = (id) => !ui.globalOpen && !ui.adding && !ui.moreOpen && ui.sel === id;
   // 名單直接顯示哪幾隻：不超過 6 隻就全部；超過時取最近選過的（目前選的那隻一定在內），其餘照原本順序補滿
   function rosterPick() {
     const w = workers();
@@ -342,7 +352,7 @@
     return { shown: w.filter((q) => pick.has(q.id)), many: true };
   }
   function renderRoster() {
-    const all = ui.sel === 'all';
+    const all = framed('all');
     const parts = [`<button type="button" class="chip all${all ? ' sel' : ''}" data-act="sel" data-q="all" data-fk="chip:all" aria-pressed="${all}" aria-label="全部，顯示所有庫卡負責的事">
       <span class="chip-av"><span class="av av-all" aria-hidden="true">全</span></span><span class="chip-name">全部</span></button>`];
     const shown = new Set();
@@ -355,7 +365,7 @@
     else {
       const rest = S.quokkas.length - shown.size;
       if (!ui.moreOpen && ui.moreQuery) ui.moreQuery = '';
-      parts.push(`<button type="button" class="chip more${ui.moreOpen ? ' sel' : ''}" data-act="more" data-fk="chip:more" aria-expanded="${ui.moreOpen}" aria-controls="rosterMore"
+      parts.push(`<button type="button" class="chip more${ui.moreOpen && !ui.adding && !ui.globalOpen ? ' sel' : ''}" data-act="more" data-fk="chip:more" aria-expanded="${ui.moreOpen}" aria-controls="rosterMore"
         aria-label="更多庫卡（還有 ${rest} 隻），可以搜尋名字" title="更多庫卡（還有 ${rest} 隻）">
         <span class="chip-av"><span class="av av-more" aria-hidden="true">+${rest > 99 ? '99' : rest}</span></span><span class="chip-name">更多…</span></button>`);
     }
@@ -397,6 +407,7 @@
   }
 
   // ---- 輸入框 ----------------------------------------------------------------
+  const narrowMq = window.matchMedia('(max-width: 479px)');
   const looksLikePath = (s) => /^(?:[A-Za-z]:[\\/]|\\\\|\/|~[\\/])/.test(s.trim());
   function renderComposer() {
     const input = $('addInput');
@@ -410,7 +421,7 @@
     } else {
       input.disabled = !owner;
       const n = owner ? qName(owner) : '庫卡';
-      input.placeholder = `交給${n}：任務、提醒（15:30 開會）或股票代號`;
+      input.placeholder = narrowMq.matches ? `交給${n}：待辦、提醒、股票` : `交給${n}：任務、提醒（15:30 開會）或股票代號`;   // 窄視窗放不下長的提示
       input.setAttribute('aria-label', `交給${n}的新事情：任務、提醒或股票代號，按 Enter 送出`);
     }
     updateHint();
@@ -418,7 +429,7 @@
   // 依目前的文字算出「判斷結果」與可以切換的類型
   function hintFor(text) {
     if (!text.trim()) return null;
-    if (looksLikePath(text)) return { line: '→ 放進捷徑（送出後確認路徑）', parsed: 'folder' };
+    if (looksLikePath(text)) return { line: '→ 放進捷徑（路徑找不到的話會告訴你）', parsed: 'folder' };
     const r = PARSE.parseInput(text, new Date());
     if (r.type === 'none') return null;
     if (ui.forceType === 'task' && r.type !== 'task') {
@@ -466,6 +477,8 @@
     hintEl.textContent = '';
     sw.hidden = true;
   }
+  // 主行程用庫卡的口氣說「已經在我的捷徑裡了」；面板上要講清楚是哪一隻的
+  const whoseShortcut = (m, owner) => String(m || '').replace('已經在我的捷徑裡了', `已經在${qName(owner)}的捷徑裡了`);
   let msgTimer = null;
   function showMsg(text, kind, action, action2) {
     ui.msg = { text, kind, action, action2 };
@@ -495,9 +508,12 @@
     if (res && res.ok) {
       input.value = ''; ui.forceType = null;
       const kind = KIND_NAME[res.type] || '';
-      showMsg(`✓ 已交給${qName(owner)}${kind ? `（${kind}）` : ''}${res.message ? `：${res.message}` : ''}`, 'ok');
+      // 一樣的待辦已經有一件：照樣加，但說一聲（不想要可以按 ✕ 刪掉）
+      const same = res.type === 'task' && res.item && S.tasks.some((t) => t.id !== res.item.id && t.owner === owner && !t.done && !t.archivedAt && normName(t.text) === normName(res.item.text));
+      if (same) showMsg(`✓ 加進去了。${qName(owner)}已經有一件一樣的待辦，重複的話按 ✕ 刪掉`, 'ok');
+      else showMsg(`✓ 已交給${qName(owner)}${kind ? `（${kind}）` : ''}${res.message ? `：${res.message}` : ''}`, 'ok');
     } else {
-      const m = (res && res.message) || '沒有加進去，請再試一次';
+      const m = whoseShortcut((res && res.message) || '沒有加進去，請再試一次', owner);
       // 主行程問「要當成待辦嗎？」（找不到資料夾、查不到股票、名稱對不上、連不上…）就一定給「當成待辦」按鈕
       const canTask = !!(res && res.askTask) && ui.forceType !== 'task';
       showMsg(m, 'err', canTask ? 'asTask' : null, res && res.askStock ? 'asStock' : res && res.askParent ? 'asParent' : null);
@@ -522,19 +538,19 @@
     const st = S.settings || {};
     const romance = st.romance !== false;
     el.innerHTML = `<div class="card">
-      <div class="card-h"><h2>設定</h2><button type="button" class="icon-btn" data-act="closeGlobal" data-fk="g:close" aria-label="關閉設定">✕</button></div>
+      <div class="card-h"><h2>全部設定</h2><button type="button" class="icon-btn" data-act="closeGlobal" data-fk="g:close" aria-label="關閉全部設定">✕</button></div>
       <div class="set-row"><span class="set-l">股價漲跌多少要反應</span>${seg('stockStepPct', [[1, '1%'], [2, '2%'], [3, '3%']], st.stockStepPct || 1, '股價漲跌多少要反應')}</div>
       <div class="set-row"><span class="set-l">提醒念出來</span>${sw('reminderVoice', st.reminderVoice, '提醒念出來')}</div>
-      <div class="set-row"><label class="set-l" for="awayMin">多久沒動算離開</label>
-        <span class="num"><input type="number" id="awayMin" min="1" max="120" step="1" value="${esc(st.awayMinutes || 5)}" data-fk="set:away"> 分鐘</span></div>
+      <div class="set-row"><label class="set-l" for="awayMin">我離開多久後庫卡去休息<small>（1–120 分鐘）</small></label>
+        <span class="num"><input type="number" id="awayMin" min="1" max="120" step="1" value="${esc(ui.awayErr && ui.awayDraft != null ? ui.awayDraft : st.awayMinutes || 5)}" data-fk="set:away" aria-describedby="awayErr"${ui.awayErr ? ' aria-invalid="true"' : ''}> 分鐘</span></div>
+      <p class="err set-err" id="awayErr" role="alert">${esc(ui.awayErr)}</p>
       <div class="set-row col"><span class="set-l">散步</span>${seg('walk', [['home', '家附近'], ['screen', '整個螢幕'], ['off', '不散步']], st.walk || 'home', '散步範圍')}</div>
-      <div class="set-row"><span class="set-l">戀愛系統</span>${sw('romance', romance, '戀愛系統')}</div>
-      <div class="set-row"><span class="set-l">寶寶出生${romance ? '' : '<small>（戀愛系統關著）</small>'}</span>${sw('babies', romance && st.babies !== false, '寶寶出生', !romance)}</div>
-      <div class="set-row"><span class="set-l">省電<small>（動畫較不流暢）</small></span>${sw('saver', !!st.saver, '省電：開啟後動畫每秒 30 格，比較省電但較不流暢')}</div>
-      <div class="set-row col"><span class="set-l">動作減少</span>${seg('reducedMotion', [['system', '跟系統'], ['on', '開'], ['off', '關']], st.reducedMotion || 'system', '動作減少')}</div>
-      <div class="set-row"><label class="set-l" for="defOwner">選「全部」時交給</label>
+      <div class="set-row"><span class="set-l">談戀愛</span>${sw('romance', romance, '談戀愛')}</div>
+      <div class="set-row"><span class="set-l">生寶寶${romance ? '' : '<small>（要先開「談戀愛」）</small>'}</span>${sw('babies', romance && st.babies !== false, '生寶寶', !romance)}</div>
+      <div class="set-row"><span class="set-l">省電<small>（動畫照常，只是比較不流暢）</small></span>${sw('saver', !!st.saver, '省電：動畫照常，但每秒 30 格，比較省電、較不流暢')}</div>
+      <div class="set-row col"><span class="set-l">減少動畫<small>（晃動、滑動這類效果少一點，容易暈或想安靜時用）</small></span>${seg('reducedMotion', [['system', '跟系統'], ['on', '開'], ['off', '關']], st.reducedMotion || 'system', '減少動畫')}</div>
+      <div class="set-row"><label class="set-l" for="defOwner">在「全部」頁新增的事交給</label>
         <select id="defOwner" data-fk="set:defOwner">${workers().map((q) => `<option value="${esc(q.id)}"${q.id === targetOwnerForAll() ? ' selected' : ''}>${esc(q.name)}</option>`).join('')}</select></div>
-      <p class="set-foot">目前有 ${S.quokkas.length} 隻庫卡</p>
     </div>`;
   }
   function targetOwnerForAll() {
@@ -550,7 +566,8 @@
     const q = qById(ui.sel);
     if (q && isJoey(q)) { slot.innerHTML = joeyCardHTML(q); return; }
     if (q && ui.gear) { slot.innerHTML = gearCardHTML(q); return; }
-    if (q) { slot.innerHTML = postcardsHTML((S.postcards || []).filter((c) => c.to === q.id).slice(-1)) + (ui.infoShown ? infoCardHTML(q) + (ui.relOpen ? relGraphHTML(ui.relSel || q.id) : '') : ''); markRead(); return; }
+    // 選中某一隻就直接顯示牠的資訊卡（不用再點一次頭像）
+    if (q) { slot.innerHTML = postcardsHTML((S.postcards || []).filter((c) => c.to === q.id).slice(-1)) + infoCardHTML(q) + (ui.relOpen ? relGraphHTML(ui.relSel || q.id) : ''); markRead(); return; }
     slot.innerHTML = ui.sel === 'all' ? postcardsCardHTML() : '';
     markRead();
   }
@@ -714,22 +731,30 @@
     const others = S.quokkas.filter((o) => o.id !== q.id && !isJoey(o))
       .map((o) => ({ o, r: rels.get(o.id) || { affinity: 0, love: 0 } }))
       .sort((x, y) => ((y.r.love || 0) + (y.r.affinity || 0)) - ((x.r.love || 0) + (x.r.affinity || 0)));
-    const tag = (o, r) => [r.couple && '<span class="itag heart">♥ 伴侶</span>', !r.couple && r.friend && '<span class="itag star">★ 好朋友</span>',
-      !r.couple && flirt && flirt.id === o.id && '<span class="itag flirt">💗 曖昧中</span>',
-      !r.couple && !(flirt && flirt.id === o.id) && likes && likes.id === o.id && '<span class="itag crush">偷偷喜歡</span>', crushes[o.id] === q.id && !r.couple && '<span class="itag crush">喜歡牠</span>',
-      kin(o) && '<span class="itag">家人</span>'].filter(Boolean).join('');
     const flirt = !partner && flirtWith(q.id) ? qById(flirtWith(q.id)) : null;
+    // 同一件事只講一次：互相喜歡就一個「互相喜歡」，不要「偷偷喜歡」＋「喜歡牠」各一個
+    const tag = (o, r) => {
+      const isFlirt = !!flirt && flirt.id === o.id, iLike = !!likes && likes.id === o.id, likesMe = crushes[o.id] === q.id;
+      return [r.couple && '<span class="itag heart">♥ 伴侶</span>', !r.couple && r.friend && '<span class="itag star">★ 好朋友</span>',
+        !r.couple && isFlirt && '<span class="itag flirt">💗 曖昧中</span>',
+        !r.couple && !isFlirt && iLike && likesMe && '<span class="itag crush">互相喜歡</span>',
+        !r.couple && !isFlirt && iLike && !likesMe && '<span class="itag crush">偷偷喜歡</span>',
+        !r.couple && !(iLike && !isFlirt) && likesMe && '<span class="itag crush">喜歡牠</span>',
+        kin(o) && '<span class="itag">家人</span>'].filter(Boolean).join('');
+    };
+    const mutual = !!likes && likedBy.some((o) => o.id === likes.id);
+    const alsoLiked = likedBy.filter((o) => !(likes && o.id === likes.id) && !(flirt && o.id === flirt.id));
     const likeLine = partner ? `和${esc(qName(partner.other))}是一對 ♥`
       : flirt ? `和${esc(flirt.name)}曖昧中 💗`
-      : likes ? `偷偷喜歡${esc(likes.name)}${likedBy.some((o) => o.id === likes.id) ? '（對方也喜歡牠！）' : ''}`
+      : likes ? (mutual ? `和${esc(likes.name)}互相喜歡` : `偷偷喜歡${esc(likes.name)}`)
       : '還沒有特別喜歡誰';
     const open = !!ui.infoOpen;
     return `<div class="card info" role="group" aria-label="${esc(q.name)}的資訊">
       <div class="card-h">${avatar(q, 'md')}<h2>${esc(q.name)} <span class="sex ${sexCls(t)}" aria-label="${TR.sexName(t)}">${sexSym(t)}</span>${genderTag(q)}</h2>
-        <button type="button" class="link-btn" data-act="infoToggle" data-fk="i:toggle" aria-expanded="${open}" aria-controls="infoMore">${open ? '收起' : '更多資訊'}</button>
-        ${relBtn()}<button type="button" class="pill-btn gear-btn" data-act="gear" data-fk="gear" aria-label="${esc(q.name)}的設定：改名、飾品、重新生成、放生"><span aria-hidden="true">⚙</span>設定</button></div>
-      <p class="info-line">${esc(traitLine(t, ageMonths(q)))}${genderShown(q) ? `・${TR.GENDER_SPECIAL.sym} ${TR.GENDER_SPECIAL.name}` : ''}</p>
-      <p class="info-line">💕 ${likeLine}${!partner && likedBy.length ? `・${likedBy.map((o) => esc(o.name)).join('、')}喜歡牠` : ''}</p>
+        <span class="card-acts"><button type="button" class="link-btn" data-act="infoToggle" data-fk="i:toggle" aria-expanded="${open}" aria-controls="infoMore">${open ? '收起' : '更多資訊'}</button>
+        ${relBtn()}<button type="button" class="pill-btn gear-btn" data-act="gear" data-fk="gear" aria-label="${esc(q.name)}：改名、飾品、換一隻、放生" title="改名、換飾品、換一隻、放生"><span aria-hidden="true">✎</span>改名・飾品</button></span></div>
+      <p class="info-line">${esc(traitLine(t, ageMonths(q), true))}${genderShown(q) ? `・${TR.GENDER_SPECIAL.sym} ${TR.GENDER_SPECIAL.name}` : ''}</p>
+      <p class="info-line">💕 ${likeLine}${!partner && alsoLiked.length ? `・${alsoLiked.map((o) => esc(o.name)).join('、')}喜歡牠` : ''}</p>
       ${open ? `<div id="infoMore">
         ${radarHTML(t)}
         <dl class="info-dl">${TR.describePersonality(t).filter(([k]) => !RADAR_KEYS.has(k)).map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl>
@@ -756,10 +781,10 @@
     </div>`;
   }
   function regenBlock(q) {
-    if (hasCouple(q.id)) return '有伴侶的庫卡不能重新生成（可以換飾品）';
-    if (q.pregnancy) return '懷孕中不能重新生成（可以換飾品）';
-    if (q.joey || joeysOf(q).length) return '正在帶小袋鼠，不能重新生成（可以換飾品）';
-    if (q.mom || q.dad) return '牠是別隻生的，不能重新生成（可以換飾品）';
+    if (hasCouple(q.id)) return '有伴侶的庫卡不能換一隻（可以換飾品）';
+    if (q.pregnancy) return '懷孕中不能換一隻（可以換飾品）';
+    if (q.joey || joeysOf(q).length) return '正在帶小袋鼠，不能換一隻（可以換飾品）';
+    if (q.mom || q.dad) return '牠是別隻生的，不能換一隻（可以換飾品）';
     return '';
   }
   function gearCardHTML(q) {
@@ -776,16 +801,24 @@
       // 放不下的（轉過去會超過每隻的上限）先標出來、不能選；主行程會再檢查一次
       const full = new Set(others.filter((o) => wouldOverflow(q.id, o.id)).map((o) => o.id));
       const firstOk = others.find((o) => !full.has(o.id));
-      danger = `<div class="confirm" role="group" aria-label="${releasing ? '放生' : '刪除'}${esc(q.name)}">
+      const verb = releasing ? '放生' : '刪除';
+      // 伴侶、身邊的小袋鼠會受影響：先講清楚（懷孕另外再問主行程一次，以主行程為準）
+      const mate = relationsOf(q.id).find((r) => r.couple), kids = joeysOf(q);
+      const warns = [
+        (q.pregnancy || ui.delWarn === 'pregnant') && `${esc(q.name)}懷孕中，${verb}後寶寶不會出生。`,
+        mate && qById(mate.other) && `${esc(q.name)}和${esc(qName(mate.other))}是一對，${verb}後${esc(qName(mate.other))}會變回單身。`,
+        kids.length && `${esc(q.name)}身邊帶著小袋鼠${kids.map((j) => esc(j.name)).join('、')}，${verb}後小袋鼠會交給爸爸，沒有爸爸就得提早自己生活。`
+      ].filter(Boolean);
+      danger = `<div class="confirm" role="group" aria-label="${verb}${esc(q.name)}">
         ${releasing ? `<p>要放生<b>${esc(q.name)}</b>嗎？會有一隻禿鷹飛過來，把牠帶回大自然。</p>` : ''}
-        ${q.pregnancy ? `<p class="warn">${esc(q.name)}懷孕中，刪除後寶寶不會出生。</p>` : ''}
+        ${warns.map((w) => `<p class="warn">⚠ ${w}</p>`).join('')}
         ${n ? `<p><b>${esc(q.name)}</b>負責的 ${n} 件事要交給誰？</p>
           <div class="radio-list" role="radiogroup" aria-label="交給誰">
-          ${others.map((o) => `<label class="radio${full.has(o.id) ? ' is-full' : ''}"><input type="radio" name="xfer" value="${esc(o.id)}"${o === firstOk ? ' checked' : ''}${full.has(o.id) ? ' disabled' : ''}> ${avatar(o, 'sm')} ${esc(o.name)}${full.has(o.id) ? '（放不下了）' : ''}</label>`).join('')}
-          <label class="radio"><input type="radio" name="xfer" value="delete"${firstOk ? '' : ' checked'}> 一起刪除</label></div>`
+          <label class="radio"><input type="radio" name="xfer" value="delete"${firstOk ? '' : ' checked'}> 不交給誰，一起刪除</label>
+          ${others.map((o) => `<label class="radio${full.has(o.id) ? ' is-full' : ''}"><input type="radio" name="xfer" value="${esc(o.id)}"${o === firstOk ? ' checked' : ''}${full.has(o.id) ? ' disabled' : ''}> ${avatar(o, 'sm')} ${esc(o.name)}${full.has(o.id) ? '（放不下了）' : ''}</label>`).join('')}</div>`
         : releasing ? '' : `<p>確定要刪除<b>${esc(q.name)}</b>嗎？</p>`}
         ${ui.gearMsg ? `<p class="err" role="alert">${esc(ui.gearMsg)}</p>` : ''}
-        <p class="note">${releasing ? '放生以後牠就不會回來了。' : '刪除庫卡不能復原。'}</p>
+        <p class="note">${releasing ? '放生後牠會離開桌面，過一陣子寄明信片回來；想牠的話，回信就可以請牠回來。' : '刪除庫卡不能復原。'}</p>
         <div class="btns"><button type="button" class="btn danger" data-act="delGo" data-fk="g:delGo">${releasing ? '放生牠' : '確定刪除'}</button>
         <button type="button" class="btn" data-act="gearCancel" data-fk="g:cancel">取消</button></div></div>`;
     } else if (ui.gearMode === 'regen') {
@@ -794,24 +827,22 @@
         <button type="button" class="btn" data-act="gearCancel" data-fk="g:cancel">取消</button></div></div>`;
     } else {
       danger = `<div class="btns">
-        <button type="button" class="btn" data-act="regenAsk" data-fk="g:regen"${why ? ' disabled aria-describedby="regenWhy"' : ''}><span class="sym" aria-hidden="true">↻</span> 重新生成</button>
+        <button type="button" class="btn" data-act="regenAsk" data-fk="g:regen"${why ? ' disabled aria-describedby="regenWhy"' : ''}><span class="sym" aria-hidden="true">↻</span> 換一隻</button>
         <button type="button" class="btn" data-act="releaseAsk" data-fk="g:release"${lastOne ? ' disabled aria-describedby="delWhy"' : ''}>放生</button>
 </div>
         ${why ? `<p class="note" id="regenWhy">${esc(why)}</p>` : ''}
         ${lastOne ? '<p class="note" id="delWhy">至少要留 1 隻庫卡，最後一隻不能放生</p>' : ''}`;
     }
-    const profile = TR.describe(t).concat(TR.describePersonality(t));
-    return `<div class="card gear" role="group" aria-label="${esc(q.name)}的設定">
-      <div class="card-h">${avatar(q, 'md')}<h2>${esc(q.name)}的設定</h2><button type="button" class="icon-btn" data-act="gear" data-fk="g:close" aria-label="收起設定">✕</button></div>
+    return `<div class="card gear" role="group" aria-label="${esc(q.name)}：改名、飾品">
+      <div class="card-h">${avatar(q, 'md')}<h2>${esc(q.name)}：改名・飾品</h2><button type="button" class="icon-btn" data-act="gear" data-fk="g:close" aria-label="收起">✕</button></div>
       <label class="field-l" for="gName">名字</label>
-      <div class="inline"><input type="text" id="gName" class="text-in" maxlength="${NAME_MAX}" value="${esc(q.name)}" data-fk="g:name" aria-describedby="gErr" autocomplete="off">
+      <div class="inline"><input type="text" id="gName" class="text-in" maxlength="${NAME_MAX}" value="${esc(ui.nameDraft != null ? ui.nameDraft : q.name)}" data-fk="g:name" aria-describedby="gErr" autocomplete="off">
         <button type="button" class="btn" data-act="rename" data-fk="g:rename">改名</button></div>
       <p class="err" id="gErr" role="alert">${esc((ui.gearMode === 'delete' || ui.gearMode === 'release') ? '' : ui.gearMsg || '')}</p>
       <label class="field-l" for="gAcc">飾品</label>
       <div class="inline"><select id="gAcc" data-fk="g:acc">${TR.ACCESSORIES.map((a) => `<option value="${a.id}"${a.id === def.id ? ' selected' : ''}>${esc(TR.accessoryName({ type: a.id }))}</option>`).join('')}</select></div>
       <div class="swatches" role="radiogroup" aria-label="飾品顏色">${def.colors.map((c, i) =>
         `<button type="button" role="radio" class="swatch" style="--c:${esc(c)}" aria-checked="${c.toLowerCase() === String(acc.color || '').toLowerCase()}" aria-label="顏色 ${i + 1}" data-act="color" data-c="${esc(c)}" data-fk="g:c:${i}"></button>`).join('')}</div>
-      <details class="profile"><summary>檔案卡</summary><dl>${profile.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl></details>
       <div class="danger-zone">${danger}</div>
     </div>`;
   }
@@ -854,7 +885,7 @@
     if (!ringing && r.snoozeUntil && new Date(r.snoozeUntil).getTime() > Date.now()) tags.push(`<span class="tag tag-soft">貪睡到 ${esc(hm(r.snoozeUntil))}</span>`);
     return `<li class="row rem${ringing ? ' is-ringing' : ''}${missed ? ' is-missed' : ''}${on ? '' : ' is-off'}" ${rowAttrs('reminder', r)}>
       ${ownerAv(r)}<span class="when">${bad ? '--:--' : esc(ruleTime(r.rule))}</span>
-      <div class="rbody"><div class="rtext">${esc(r.text)}</div><div class="tags">${tags.join('')}</div></div>
+      <div class="rbody"><div class="rtext" title="${esc(r.text)}">${esc(r.text)}</div><div class="tags">${tags.join('')}</div></div>
       <button type="button" class="switch" role="switch" aria-checked="${on}"${bad ? ' disabled' : ''} data-act="remOn" data-fk="reminder:${esc(r.id)}:on" aria-label="提醒「${esc(r.text)}」${on ? '開著' : '關著'}"><span></span></button>
       ${delBtn('reminder', r, r.text)}
       ${ringing ? `<div class="ring"><span class="ring-l"><span class="bell" aria-hidden="true">🔔</span> 響鈴中</span>
@@ -882,28 +913,25 @@
       : `${name} ${fmtPrice(q.price)}，${q.stale ? '暫停更新' : `${dirName} ${pct != null && isFinite(pct) ? Math.abs(pct).toFixed(2) + '%' : ''}`}`;
     return {
       cls: `stock ${q.stale ? 'is-stale' : noQuote ? 'is-wait' : dir}`,
-      html: `${ownerAv(s)}<span class="s-name" title="${esc(name)}（${esc(s.symbol)}${s.market === 'us' ? '・美股' : ''}）">${esc(name)}</span>
+      html: `${ownerAv(s)}<span class="s-name" title="${esc(name)}（${esc(s.symbol)}${s.market === 'us' ? '・美股' : ''}）・點一下聽解說">${esc(name)}</span>
         <span class="s-price"${noQuote ? ' aria-hidden="true"' : ''}>${noQuote ? '' : esc(fmtPrice(q.price))}</span>${status}${delBtn('stock', s, name)}
         <span class="sr-only">${esc(sr)}</span>`
     };
   }
   function stockCard(s) {
     const x = stockInner(s);
-    return `<li class="${x.cls}" ${rowAttrs('stock', s)} data-sym="${esc(s.symbol)}" tabindex="0" role="button" aria-label="${esc(s.name || s.symbol)}，按下看技術指標解說">${x.html}</li>`;
+    return `<li class="${x.cls}" ${rowAttrs('stock', s)} data-sym="${esc(s.symbol)}" tabindex="0" role="button" title="點一下聽解說" aria-label="${esc(s.name || s.symbol)}，按下聽解說">${x.html}</li>`;
   }
   // 技術指標解說：負責的庫卡用牠的個性講這檔股票今天發生了什麼
   function reportBox() {
     const r = ui.report; if (!r) return '';
     if (r.loading) return `<div class="report" role="status">${esc(r.name)}：我看一下線圖…</div>`;
     if (!r.ok) return `<div class="report">${esc(r.message || '暫時算不出來')}</div>`;
-    const v = r.values || {}, n = (x, d = 0) => (x == null || !isFinite(x) ? '–' : Number(x).toFixed(d));
     return `<div class="report" aria-live="polite">
       <div class="report-h"><b>${esc(r.by || '庫卡')}說：</b><button type="button" class="icon-btn" data-act="closeReport" data-fk="report:close" aria-label="收起解說">✕</button></div>
       <p class="report-head">${esc(r.report.headline)}</p>
       <ul class="report-lines">${r.report.lines.map((l) => `<li>${esc(l)}</li>`).join('')}</ul>
-      <p class="report-tags">${r.report.tags.map((t) => `<span class="pill">${esc(t)}</span>`).join('')}</p>
-      <p class="report-nums">RSI ${n(v.rsi)}｜K ${n(v.k)}／D ${n(v.d)}｜MACD 柱 ${n(v.hist, 2)}｜5 日線 ${n(v.ma5, 1)}｜月線 ${n(v.ma20, 1)}${v.volRatio ? `｜量比 ${n(v.volRatio, 1)}` : ''}</p>
-      <p class="report-note">${esc(r.report.disclaimer)}</p></div>`;
+      <p class="report-tags">${r.report.tags.map((t) => `<span class="pill">${esc(t)}</span>`).join('')}</p></div>`;   // 術語數字不列；免責聲明只留股票區那一行
   }
   async function openReport(li) {
     const id = li.dataset.id, sym = li.dataset.sym;
@@ -936,8 +964,22 @@
     const dir = info.dir != null ? info.dir : !f.file;
     const ico = dir ? FOLDER_SVG : info.icon ? `<img src="${esc(info.icon)}" alt="">` : '<span class="f-doc">📄</span>';
     return `<li class="tile folder${info.missing ? ' missing' : ''}" ${rowAttrs('folder', f)} title="${esc(f.path)}${info.missing ? '（找不到）' : ''}">
-      <button type="button" class="tile-b" data-act="openSc" data-id="${esc(f.id)}" data-fk="folder:${esc(f.id)}:open" aria-label="打開「${esc(base)}」"><span class="tile-ic">${ico}</span><span class="tile-n">${esc(base)}</span></button>
+      <button type="button" class="tile-b" data-act="openSc" data-id="${esc(f.id)}" data-fk="folder:${esc(f.id)}:open" aria-label="${info.missing ? '找不到' : '打開'}「${esc(base)}」"><span class="tile-ic">${ico}</span><span class="tile-n">${esc(base)}</span>${info.missing ? '<span class="tile-miss">找不到</span>' : ''}</button>
       ${ownerAv(f)}${delBtn('folder', f, f.path)}</li>`;
+  }
+  // 點捷徑：標成「找不到」的先再確認一次（可能隨身碟插回來了）；真的不在就跳提示條，不要點了沒反應
+  async function openShortcut(id) {
+    const f = findItem('folder', id); if (!f || !api.openShortcut) return;
+    if (((ui.icons || {})[id] || {}).missing && api.shortcutIcons) {
+      const m = await api.shortcutIcons().catch(() => null);
+      if (m) { ui.icons = { ...(ui.icons || {}), ...m }; keepFocus(renderLists); }
+      if (((ui.icons || {})[id] || {}).missing) {
+        const base = (String(f.path).split(/[\\/]/).filter(Boolean).pop() || f.path).replace(/\.lnk$/i, '');
+        showToast(`找不到「${base}」，可能被移走、改名或刪掉了（按右鍵可以從捷徑移除）`);
+        return;
+      }
+    }
+    api.openShortcut(id);
   }
   function section(kind, title, count, inner, extra) {
     return `<section class="sec sec-${kind}" aria-label="${title}">
@@ -961,7 +1003,8 @@
     // 提醒：響鈴中、錯過的排最上面
     const rems = itemsOf('reminder', owner).map((r) => ({ r, ring: isRinging(r), miss: isMissed(r), at: scheduledAt(r) }));
     if (rems.length) {
-      const off = (r) => r.enabled === false || !ruleOk(r.rule);
+      // 剛切換開關的那一列先照原本的位置排（等換頁或面板重新打開再歸位）
+      const off = (r) => (ui.remHold.has(r.id) ? ui.remHold.get(r.id) : r.enabled === false) || !ruleOk(r.rule);
       rems.sort((a, b) => (b.ring - a.ring) || (b.miss - a.miss) || (off(a.r) - off(b.r)) || (a.at - b.at));
       out.push(section('reminder', '提醒', rems.length, `<ul class="list">${rems.map((x) => reminderRow(x.r)).join('')}</ul>`));
     }
@@ -971,12 +1014,12 @@
     // 資料夾
     const folders = itemsOf('folder', owner);
     const addFolder = `<button type="button" class="link-btn" data-act="pickFolder" data-fk="pickFolder" aria-label="把資料夾放進捷徑">＋ 資料夾</button><button type="button" class="link-btn" data-act="pickFile" data-fk="pickFile" aria-label="把檔案放進捷徑">＋ 檔案</button>`;
-    if (folders.length && owner !== 'all') { loadIcons(); out.push(section('folder', '捷徑', folders.length, `<ul class="tiles">${folders.map(folderRow).join('')}</ul>`, `<span class="sec-acts">${addFolder}</span>`)); }
+    if (folders.length) { loadIcons(); out.push(section('folder', '捷徑', folders.length, `<ul class="tiles">${folders.map(folderRow).join('')}</ul>`, `<span class="sec-acts">${addFolder}</span>`)); }
     if (!out.length) {
       const who = qName(targetOwner());
-      out.push(`<div class="empty"><p>${owner === 'all' ? '還沒有事情' : `${esc(who)}還沒有事`}，在上面打一件交給${esc(who)}</p><p>${addFolder}</p></div>`);
-    } else if (!folders.length && owner !== 'all') {
-      out.push(`<div class="more-row">${addFolder}</div>`);
+      out.push(`<div class="empty"><p>${owner === 'all' ? '還沒有事情' : `${esc(who)}還沒有事`}，在上面打一件交給${esc(who)}</p><p class="sc-add"><span class="sc-add-l">桌面捷徑：</span>${addFolder}</p></div>`);
+    } else if (!folders.length) {
+      out.push(`<div class="more-row sc-add"><span class="sc-add-l">桌面捷徑：</span>${addFolder}</div>`);
     }
     el.innerHTML = out.join('');
     if (ui.editing) {
@@ -1061,7 +1104,7 @@
       `<button type="button" class="bag-it" data-act="play" data-a="${p.id}" data-item="${p.id}" data-fk="play:${p.id}" aria-label="${p.name}：點一下叫${esc(tName)}${p.name === '吃葉子' ? '吃葉子' : '打' + p.name}；也可以拖到桌面上的庫卡身上" title="${p.name}：拖到桌面上的庫卡身上，或放在空地讓牠們去撿"><span aria-hidden="true">${p.icon}</span></button>`).join('')}${giftsHTML(target, tName)}</div>`;
     const hasStocks = !ui.adding && !ui.globalOpen && itemsOf('stock', ui.sel).length > 0 && !(q && isJoey(q));
     $('disclaimer').hidden = true;                                                    // 改成股票區塊底下的一小行
-    $('footer').hidden = !!ui.globalOpen || !!ui.adding;
+    $('footer').hidden = true;                                                        // 裡面的東西都搬走了：整條頁尾（和分隔線）不顯示
   }
 
   // ---------------------------------------------------------------------------
@@ -1069,12 +1112,12 @@
   // ---------------------------------------------------------------------------
   function select(qid) {
     if (qid !== 'all' && !qById(qid)) qid = 'all';
+    flushRename();
     const changed = ui.sel !== qid;
     ui.sel = qid; ui.adding = null; ui.globalOpen = false; ui.editing = null;
     if (qid !== 'all') ui.recent = [qid].concat(ui.recent.filter((x) => x !== qid)).slice(0, 100);
     const fromMore = ui.moreOpen; ui.moreOpen = false;
-    if (changed) { ui.gear = false; ui.gearMode = null; ui.gearMsg = null; ui.forceType = null; ui.msg = null; ui.infoShown = false; }
-    else if (qid !== 'all') { ui.infoShown = !ui.infoShown; ui.gear = false; }       // 再點一次已選的頭像：打開／收起牠的資訊卡
+    if (changed) { ui.gear = false; ui.gearMode = null; ui.gearMsg = null; ui.forceType = null; ui.msg = null; ui.remHold.clear(); ui.report = null; }   // 股票解說是上一隻講的，換一隻看就收起來
     render();
     if (fromMore) { const c = document.querySelector(`[data-fk="chip:${CSS.escape(qid)}"]`); if (c) { c.focus({ preventScroll: true }); c.scrollIntoView({ block: 'nearest', inline: 'nearest' }); } }
     if (changed && api.setSettings) api.setSettings({ panelOwner: qid }).catch(() => {});
@@ -1091,7 +1134,7 @@
     render();
     await api.updateItem({ kind: 'task', id, patch: { done } });
   }
-  let toastTimer = null;
+  let toastTimer = null, lastDelAt = 0;
   async function removeItem(kind, id) {
     const it = findItem(kind, id); if (!it) return;
     const k = keyOf(kind, id);
@@ -1104,14 +1147,34 @@
     let res;
     try { res = await api.removeItem({ kind, id }); } catch (e) { res = { ok: false }; }
     if (!res || !res.ok) { ui.hidden.delete(k); render(); showToast(`沒有刪掉「${itemLabel(kind, it)}」，請再試一次`); return; }
-    showToast(`已刪除${KIND_NAME[kind]}「${itemLabel(kind, it)}」`, res.undoToken ? async () => {
-      await api.undo(res.undoToken);
-      ui.hidden.delete(k); render();
-    } : null);
     setTimeout(() => ui.hidden.delete(k), UNDO_MS + 2000);
+    if (!res.undoToken) { showToast(`已刪除${KIND_NAME[kind]}「${itemLabel(kind, it)}」`); return; }
+    // 連續刪好幾項：提示條累計，按一次「復原」全部還原。主行程每一筆只保留 5 秒，過期的就從累計裡拿掉
+    const u = { k, token: res.undoToken, text: `已刪除${KIND_NAME[kind]}「${itemLabel(kind, it)}」` };
+    undoList.push(u);
+    setTimeout(() => { const i = undoList.indexOf(u); if (i >= 0) { undoList.splice(i, 1); if (undoList.length) undoToast(false); } }, UNDO_MS - 200);
+    undoToast(true);
   }
-  function showToast(text, onUndo) {
+  const undoList = [];
+  function undoToast(fresh) {
+    if (!undoList.length) return;
+    const text = undoList.length > 1 ? `已刪除 ${undoList.length} 項` : undoList[0].text;
+    showToast(text, undoAll, !fresh);
+  }
+  async function undoAll() {
+    const list = undoList.splice(0).reverse();                 // 後刪的先還原，位置才會對
+    let lost = 0;
+    for (const u of list) {
+      const r = await api.undo(u.token).catch(() => null);
+      if (r && r.ok) ui.hidden.delete(u.k); else lost++;
+    }
+    render();
+    if (lost) showToast(`有 ${lost} 項超過 5 秒，來不及復原`);
+  }
+  function showToast(text, onUndo, keepTimer) {
     const el = $('toast');
+    if (!onUndo) undoList.length = 0;                          // 換成別的提示：之前的復原機會就結束了
+    if (keepTimer && !el.hidden) { const t = el.querySelector('.toast-t'); if (t) { t.textContent = text; return; } }
     clearTimeout(toastTimer);
     el.innerHTML = `<span class="toast-t">${esc(text)}</span>${onUndo ? '<button type="button" class="btn sm" id="undoBtn">復原</button>' : ''}`;
     el.hidden = false;
@@ -1150,6 +1213,7 @@
 
   // ---- 新增庫卡 ----
   function openNew() {
+    flushRename();
     ui.adding = { traits: TR.generate(), name: '', err: '' };
     ui.globalOpen = false; ui.gear = false;
     render();
@@ -1172,17 +1236,31 @@
   }
   let pendingSelectName = null;           // 主行程的快照比回覆晚到時，等快照到了再切過去
 
-  // ---- ⚙（每隻）----
+  // ---- 改名・飾品（每隻）----
   async function doRename() {
     const q = qById(ui.sel); if (!q) return;
     const name = $('gName').value.trim();
     const err = nameError(name, q.id);
     if (err) { ui.gearMsg = err; render(); $('gName').focus(); return; }
-    if (name === q.name) return;
+    if (name === q.name) { ui.nameDraft = null; return; }
     const res = await api.renameQuokka({ qid: q.id, name }).catch(() => ({ ok: false }));
     ui.gearMsg = res && res.ok ? null : (res && res.message) || '沒有改成功，請再試一次';
-    if (res && res.ok) { q.name = name; showToast(`改好了，現在叫「${name}」`); }
+    if (res && res.ok) { q.name = name; ui.nameDraft = null; showToast(`改好了，現在叫「${name}」`); }
     render();
+  }
+  // 改名欄打了字、沒按「改名」就關掉（收起、換一隻看、Esc…）：名字沒問題就直接存，有問題就說為什麼沒改
+  function flushRename() {
+    const q = qById(ui.sel), draft = ui.nameDraft;
+    ui.nameDraft = null;
+    if (!ui.gear || !q || draft == null) return;
+    const name = draft.trim();
+    if (!name || name === q.name) return;
+    const err = nameError(name, q.id);
+    if (err) { showToast(`名字沒有改：${err}`); return; }
+    api.renameQuokka({ qid: q.id, name }).catch(() => ({ ok: false })).then((res) => {
+      if (res && res.ok) { q.name = name; showToast(`改好了，現在叫「${name}」`); render(); }
+      else showToast(`名字沒有改：${(res && res.message) || '請再試一次'}`);
+    });
   }
   async function doAccessory(type, color) {
     const q = qById(ui.sel); if (!q) return;
@@ -1217,7 +1295,7 @@
     if (res && res.full) { ui.gearMsg = res.message; render(); const r = document.querySelector('input[name="xfer"]:checked'); if (r) r.focus(); return; }
     if (!res || !res.ok) { ui.gearMsg = (res && res.message) || (release ? '沒有放生成功' : '沒有刪除成功'); ui.gearMode = null; render(); return; }
     const name = q.name;
-    ui.gear = false; ui.gearMode = null;
+    ui.gear = false; ui.gearMode = null; ui.nameDraft = null;
     select(transferTo !== 'delete' && qById(transferTo) ? transferTo : 'all');
     showToast(release ? `${name}被禿鷹帶回大自然了，祝牠過得好 🦅` : `已刪除${name}`);
   }
@@ -1230,6 +1308,13 @@
     ui.gearMsg = res && res.ok ? null : (res && res.message) || '沒有取名成功';
     if (res && res.ok) { j.name = name; showToast(`歡迎${name}！`); }
     render();
+  }
+
+  // 確認區的按鈕要看得到（小視窗時確認區比畫面高：把按鈕那一排捲進來）
+  function showConfirm() {
+    const c = document.querySelector('.confirm'); if (!c) return;
+    c.scrollIntoView({ block: 'nearest' });
+    const b = c.querySelector('.btns'); if (b) b.scrollIntoView({ block: 'nearest' });
   }
 
   // ---- 右鍵選單「交給…」----
@@ -1294,10 +1379,15 @@
       case 'create': createQuokka(); break;
       case 'toggle': toggleTask(id); break;
       case 'edit': startEdit(id); break;
-      case 'del': removeItem(kind, id); break;
+      case 'del': {
+        // 剛刪完的半秒內不反應：下一列會補到同一個位置，連點兩下會多刪一項
+        if (Date.now() - lastDelAt < DEL_GUARD_MS) break;
+        lastDelAt = Date.now(); removeItem(kind, id); break;
+      }
       case 'remOn': {
         const r = findItem('reminder', id); if (!r) break;
         const next = b.getAttribute('aria-checked') !== 'true';      // 照畫面上看到的切換（響鈴中顯示「開著」，按了就關掉並停止響鈴）
+        if (!ui.remHold.has(id)) ui.remHold.set(id, r.enabled === false);
         r.enabled = next;
         if (!next && isRinging(r)) { r.ringing = false; S.ringing = (S.ringing || []).filter((x) => x !== r.id); }
         render();
@@ -1317,17 +1407,17 @@
       case 'snooze': api.snoozeAlert({ reminderId: id }); break;
       case 'pickFolder': case 'pickFile': {
         const owner = targetOwner(); if (!owner) break;
-        api.pickFolder({ owner, files: b.dataset.act === 'pickFile' }).then((res) => { if (res && res.message) showMsg(res.message, res.ok === false ? 'err' : 'ok'); }).catch(() => {});
+        api.pickFolder({ owner, files: b.dataset.act === 'pickFile' }).then((res) => { if (res && res.message) showMsg(whoseShortcut(res.message, owner), res.ok === false ? 'err' : 'ok'); }).catch(() => {});
         break;
       }
-      case 'gear': ui.gear = !ui.gear; ui.gearMode = null; ui.gearMsg = null; render();
+      case 'gear': flushRename(); ui.gear = !ui.gear; ui.gearMode = null; ui.gearMsg = null; render();
         if (ui.gear) { const n = $('gName'); if (n) { n.focus({ preventScroll: true }); n.closest('.card').scrollIntoView({ block: 'nearest' }); } } else { const g = document.querySelector('[data-fk="gear"]'); if (g) g.focus(); }
         break;
       case 'gearCancel': ui.gearMode = null; render(); break;
       case 'infoToggle': ui.infoOpen = !ui.infoOpen; render(); break;
       case 'relToggle': ui.relOpen = !ui.relOpen; ui.relSel = null; render(); if (ui.relOpen) { const c = document.querySelector('.card.relg'); if (c) c.scrollIntoView({ block: 'nearest' }); } break;
       case 'relSel': ui.relSel = b.dataset.q; render(); break;
-      case 'openSc': if (api.openShortcut) api.openShortcut(b.dataset.id); break;
+      case 'openSc': openShortcut(b.dataset.id); break;
       case 'pcMore': ui.pcMore = !ui.pcMore; render(); break;
       case 'gift': giveGift(b.dataset.i); break;
       case 'pcOpen': (ui.pcOpen || (ui.pcOpen = new Set())).add(b.dataset.pc); render(); break;
@@ -1339,8 +1429,13 @@
       case 'color': doAccessory($('gAcc').value, b.dataset.c); break;
       case 'regenAsk': ui.gearMode = 'regen'; render(); break;
       case 'regenGo': doRegen(); break;
-      case 'delAsk': ui.gearMode = 'delete'; ui.gearMsg = null; render(); break;
-      case 'releaseAsk': ui.gearMode = 'release'; ui.gearMsg = null; render(); break;
+      case 'delAsk': case 'releaseAsk': {
+        ui.gearMode = b.dataset.act === 'delAsk' ? 'delete' : 'release'; ui.gearMsg = null; ui.delWarn = null; render();
+        showConfirm();
+        const qid = ui.sel;
+        if (api.deleteWarning) api.deleteWarning({ qid }).then((r) => { if (ui.sel === qid && ui.gearMode && r && r.warning) { ui.delWarn = r.warning; render(); showConfirm(); } }).catch(() => {});
+        break;
+      }
       case 'delGo': doDelete(); break;
       case 'nameBaby': doNameBaby(); break;
       case 'play': {
@@ -1348,7 +1443,7 @@
         if (q) api.play({ qid: q.id, action: b.dataset.a });
         break;
       }
-      case 'closeGlobal': ui.globalOpen = false; render(); $('globalGear').focus(); break;
+      case 'closeGlobal': ui.globalOpen = false; ui.awayErr = ''; ui.awayDraft = null; render(); $('globalGear').focus(); break;
       case 'set': {
         const k = b.dataset.k; let v = b.dataset.v;
         if (k === 'stockStepPct') v = Number(v);
@@ -1370,7 +1465,7 @@
   document.addEventListener('keydown', (e) => {
     if ((e.key === 'Enter' || e.key === ' ') && e.target.matches && e.target.matches('li[data-sym]')) { e.preventDefault(); openReport(e.target); }
   });
-  $('globalGear').addEventListener('click', () => { ui.globalOpen = !ui.globalOpen; ui.adding = null; render(); });
+  $('globalGear').addEventListener('click', () => { flushRename(); ui.gear = false; ui.globalOpen = !ui.globalOpen; ui.adding = null; ui.moreOpen = false; ui.awayErr = ''; ui.awayDraft = null; render(); });
   $('altAction').addEventListener('click', () => {
     if (ui.msg && ui.msg.action2 === 'asParent' && ui.msg.parent) {   // 貼的是檔案 → 監看它所在的資料夾
       $('addInput').value = ui.msg.parent; ui.forceType = null; ui.msg = null; submit(); return;
@@ -1400,6 +1495,7 @@
     const t = e.target;
     if (t.classList.contains('edit-in')) ui.editDraft = t.value;
     if (t.id === 'newName' && ui.adding) { ui.adding.name = t.value; }
+    if (t.id === 'gName') ui.nameDraft = t.value;
     if (t.id === 'rosterSearch') { ui.moreQuery = t.value; filterMore(); }
     if (t.id === 'pcText') ui.pcDraft = t.value;
   });
@@ -1407,8 +1503,12 @@
     const t = e.target;
     if (t.id === 'gAcc') doAccessory(t.value);
     else if (t.id === 'awayMin') {
-      const v = Math.max(1, Math.min(120, Math.round(Number(t.value) || 5)));
-      t.value = v; S.settings.awayMinutes = v; api.setSettings({ awayMinutes: v });
+      // 超出範圍不要默默改掉：留著使用者打的字，在欄位下面說明範圍，等改對了才存
+      const v = Number(t.value);
+      if (t.value.trim() === '' || !Number.isInteger(v) || v < 1 || v > 120) {
+        ui.awayDraft = t.value; ui.awayErr = `請填 1 到 120 之間的整數（現在還是 ${S.settings.awayMinutes || 5} 分鐘）`;
+      } else { ui.awayDraft = null; ui.awayErr = ''; S.settings.awayMinutes = v; api.setSettings({ awayMinutes: v }); }
+      render();
     } else if (t.id === 'defOwner') { S.settings.defaultOwner = t.value; render(); api.setSettings({ defaultOwner: t.value }); }
   });
   document.addEventListener('toggle', (e) => {
@@ -1444,9 +1544,9 @@
     if (e.key === 'Escape') {
       if (ui.moreOpen) { ui.moreOpen = false; render(); const m = document.querySelector('[data-fk="chip:more"]'); if (m) m.focus(); }
       else if (ui.adding) { ui.adding = null; render(); }
-      else if (ui.globalOpen) { ui.globalOpen = false; render(); $('globalGear').focus(); }
+      else if (ui.globalOpen) { ui.globalOpen = false; ui.awayErr = ''; ui.awayDraft = null; render(); $('globalGear').focus(); }
       else if (ui.gearMode) { ui.gearMode = null; render(); }
-      else if (ui.gear) { ui.gear = false; render(); }
+      else if (ui.gear) { flushRename(); ui.gear = false; render(); const g = document.querySelector('[data-fk="gear"]'); if (g) g.focus(); }
       return;
     }
     // 名單裡用左右鍵移動
@@ -1519,6 +1619,25 @@
   });
   });
 
+  // 面板打開（視窗顯示或重新取得焦點）時把游標放到輸入框，馬上可以打字；
+  // 正在新增庫卡、開著設定、或正在別的欄位打字時不要搶
+  function focusComposer() {
+    const a = document.activeElement, inp = $('addInput');
+    if (ui.adding || ui.globalOpen || ui.gear || ui.editing || ui.menu || ui.moreOpen || ui.replying || inp.disabled || $('composer').hidden) return;
+    if (a && a !== inp && a.matches && a.matches('input, textarea, select')) return;
+    inp.focus({ preventScroll: true });
+  }
+  function onShown() { ui.remHold.clear(); focusComposer(); }
+  window.addEventListener('focus', onShown);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) onShown(); });
+  narrowMq.addEventListener('change', () => renderComposer());
+  // 名單太長時用滾輪左右捲（捲軸改細了，不好抓）
+  $('roster').addEventListener('wheel', (e) => {
+    const r = $('roster');
+    if (e.shiftKey || Math.abs(e.deltaY) <= Math.abs(e.deltaX) || r.scrollWidth <= r.clientWidth) return;
+    r.scrollLeft += e.deltaY; e.preventDefault();
+  }, { passive: false });
+
   // ---------------------------------------------------------------------------
   // 主行程的資料
   // ---------------------------------------------------------------------------
@@ -1548,8 +1667,10 @@
     if (ui.sel !== 'all' && !qById(ui.sel)) { ui.sel = 'all'; ui.gear = false; }
     if (ui.editing && !findItem('task', ui.editing)) ui.editing = null;
     announceRinging();
+    const first = !initialized;
     initialized = true;
     render();
+    if (first && document.hasFocus()) focusComposer();
   }
 
   api.onState((snap) => applyState(snap));

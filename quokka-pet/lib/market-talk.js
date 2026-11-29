@@ -101,16 +101,28 @@
 
   // 當天漲跌和技術訊號方向相反時的中性開場：「今天小漲，但均線轉弱。」
   const LEAN_WORD = { goldenCross: '均線轉強', aboveMa20: '均線轉強', bullAlign: '均線仍是多頭排列', deathCross: '均線轉弱', belowMa20: '均線轉弱', bearAlign: '均線仍是空頭排列' };
-  function mixedOpener(a, V) {
+  // 白話版（桌面氣泡用，plain: true）：不講「均線、RSI、MACD、KD、布林通道、影線、跳空」這些術語。
+  //   有術語的訊號：標題換成白話的說法，內文只留比喻那一句；其他訊號（大漲、連漲、創新高、爆量…）本來就是白話，照舊。
+  const PLAIN = {
+    gapUp: '一開盤就比昨天高', gapDown: '一開盤就比昨天低',
+    goldenCross: '最近幾天走得比較快', deathCross: '最近幾天走得比較慢', aboveMa20: '回到這個月的平均上面', belowMa20: '掉到這個月的平均下面',
+    bullAlign: '這一段是上坡', bearAlign: '這一段是下坡', rsiHot: '最近漲得比跌得多', rsiCold: '最近跌得比漲得多',
+    macdUp: '這陣子的氣勢轉強', macdDown: '這陣子的氣勢轉弱', kdUpLow: '短期轉成往上', kdUp: '短期轉成往上', kdDownHigh: '短期轉成往下', kdDown: '短期轉成往下',
+    bbUp: '漲出平常的範圍', bbDown: '跌出平常的範圍', squeeze: '最近波動很小', longUpper: '衝上去又落回來', longLower: '掉下去又彈回來', quiet: '沒什麼特別的'
+  };
+  const LEAN_PLAIN = { goldenCross: '最近幾天的走勢轉強', aboveMa20: '最近幾天的走勢轉強', bullAlign: '這一段整體還是上坡', deathCross: '最近幾天的走勢轉弱', belowMa20: '最近幾天的走勢轉弱', bearAlign: '這一段整體還是下坡' };
+  function mixedOpener(a, V, plain) {
     const p = Math.abs(a.v.pct) || 0, day = !a.dayDir ? '今天平盤' : `今天${p < 1 ? '小' : p < 3 ? '上' : '大'}${a.dayDir > 0 ? '漲' : '跌'}`.replace('上跌', '下跌');
     const top = a.signals.find((s) => s.dir === a.lean);
-    const lean = (top && LEAN_WORD[top.id]) || (a.lean > 0 ? '其他指標偏強' : '其他指標偏弱');
+    const lean = plain ? (top && LEAN_PLAIN[top.id]) || (a.lean > 0 ? '這陣子整體偏強' : '這陣子整體偏弱')
+      : (top && LEAN_WORD[top.id]) || (a.lean > 0 ? '其他指標偏強' : '其他指標偏弱');
     return V.mixed ? V.mixed(day, lean) : `${day}，但${lean}。`;
   }
 
   // analysis：indicators.analyze() 的結果；回傳 { headline, lines[], tags[], mood, disclaimer }
   // who：archetype（七種個性類型）＋ 這一隻自己的 personality（五項數值）、likes、hobbies、stage
-  function describe(analysis, { name = '', symbol = '', archetype = 'easy', maxLines, personality, likes, hobbies, stage } = {}) {
+  //      plain：白話版（桌面氣泡用），見上面的 PLAIN
+  function describe(analysis, { name = '', symbol = '', archetype = 'easy', maxLines, personality, likes, hobbies, stage, plain = false } = {}) {
     const label = name || symbol;
     if (!analysis || !analysis.ok) return { headline: `${label ? label + '：' : ''}資料還不夠，我再多看幾天。`, lines: [], tags: [], mood: 'flat', disclaimer: DISCLAIMER };
     // 欄位缺了也不丟例外：沒有數值就當平盤、沒有可講的訊號就說「沒有特別的訊號」
@@ -123,7 +135,7 @@
     const still = signals[0].id === 'still', calm = signals[0].id === 'quiet';
     // 開場講的是「今天」：和當天方向矛盾時用中性說法；完全沒動、沒有訊號時各用各的說法（不會說「沒什麼事」卻列出一堆訊號）
     const mood = analysis.mood === 'bull' || analysis.mood === 'bear' ? analysis.mood : 'flat';
-    const opener0 = still ? pick(V.still, seed) : analysis.mixed ? mixedOpener(analysis, V) : calm && mood === 'flat' ? pick(V.calm, seed) : pick(V[mood], seed);
+    const opener0 = still ? pick(V.still, seed) : analysis.mixed ? mixedOpener(analysis, V, plain) : calm && mood === 'flat' ? pick(V.calm, seed) : pick(V[mood], seed);
     const down = mood === 'bear' || analysis.dayDir < 0;
     const who = personalize({ opener: opener0, n: V.short ? 2 : 4, use: V.use, mood: still || analysis.mixed ? 'flat' : mood, closer: pick(V.end, seed >>> 3) }, personality, { likes, hobbies, stage }, seed);
     const cap = MAX_LINES[archetype] || MAX_DEFAULT;
@@ -135,20 +147,21 @@
     const live = (t) => (v.partial ? t.replace(/收盤/g, '目前').replace('而且收漲', '目前上漲').replace('而且收跌', '目前下跌').replace('留了一根', '目前留著一根')
       .replace('漲停鎖住了', '目前漲到漲停價').replace('跌停鎖住了', '目前跌到跌停價') : t);     // 盤中還沒收，不能說「鎖住」
     const say = (s, i) => {
-      const d = SIG[s.id];
-      const fact = live(d.fact(s)), extra = use === 'fact' ? '' : (use === 'sport' && d.sport) || d.leaf;
+      const d = SIG[s.id], easy = plain && PLAIN[s.id];
+      const fact = live(d.fact(s)), extra = use === 'fact' ? '' : (use === 'sport' && d.sport && !easy) || d.leaf;   // 白話版：有術語的訊號一律用生活比喻（球場版會講「三條線」）
       const hedge = i === 0 && extra && who.hedge ? who.hedge : '';
-      let line = extra ? `${fact}：${hedge}${extra}。` : `${fact}。`;
+      let line = easy ? (extra ? `${hedge}${extra}。` : `${easy}${s.id === 'gapUp' || s.id === 'gapDown' ? ` ${f1(Math.abs(s.gap))}%` : ''}。`)
+        : extra ? `${fact}：${hedge}${extra}。` : `${fact}。`;
       if (V.soft) line = line.replace(/。$/, '……');
       return who.punct ? who.punct(line) : line;
     };
     const sigLines = sigs.map(say);
-    const top = SIG[sigs[0].id];
     // 「平盤，沒動靜。」已經說了沒動，開場就不再重複
-    const headline = `${label ? label + " " : ""}${pctTxt}，${top.tag}。${who.opener}`;
+    const tagOf = (id) => (plain && PLAIN[id]) || SIG[id].tag;
+    const headline = `${label ? label + " " : ""}${pctTxt}，${tagOf(sigs[0].id)}。${who.opener}`;
     // 位置說明：離月線多遠（一句話交代現在的位置）
     const extra = [];
-    if (!V.short && !still && Number.isFinite(v.ma20) && v.ma20 > 0 && Number.isFinite(v.close)) {
+    if (!plain && !V.short && !still && Number.isFinite(v.ma20) && v.ma20 > 0 && Number.isFinite(v.close)) {
       const off = (v.close - v.ma20) / v.ma20 * 100, near = Math.round(Math.abs(off) * 10) === 0;
       const now = `現在${v.partial ? '' : '收'} ${fmtPrice(v.close)}`;
       extra.push(near ? `${now}，貼著月線。`
@@ -165,7 +178,7 @@
     }
     // 下跌的日子：不用驚嘆號、不用「～」這種開心的語助詞
     const calmDown = (t) => (down ? t.replace(/！/g, '。').replace(/～/g, '。') : t);
-    return { headline: calmDown(headline), lines: lines.map(calmDown), tags: sigs.map((s) => SIG[s.id].tag), mood: analysis.mood || 'flat', disclaimer: DISCLAIMER };
+    return { headline: calmDown(headline), lines: lines.map(calmDown), tags: sigs.map((s) => tagOf(s.id)), mood: analysis.mood || 'flat', disclaimer: DISCLAIMER };
   }
   const fmtPrice = (p) => (p >= 100 ? f1(p).replace(/\.0$/, '') : (Math.round(p * 100) / 100).toString());
   const DISCLAIMER = '我只是看圖說故事，不是投資建議喔。';
@@ -175,6 +188,12 @@
     const r = describe(analysis, { name: indexName, symbol: indexName, archetype, ...who, maxLines: 1 });
     return r.lines.length ? `${r.headline} ${r.lines[0]}` : r.headline;
   }
-  const api = { describe, marketLine, SIG, VOICE, DISCLAIMER };
+  // 大盤今天漲還是跌，一句白話（沒有盯股票的人問「今天股市怎麼了？」時用）；資料不夠回空字串
+  function marketPlain(analysis, { indexName = '大盤' } = {}) {
+    const pct = analysis && analysis.ok && analysis.v ? analysis.v.pct : NaN;
+    if (!Number.isFinite(pct)) return '';
+    return Math.round(Math.abs(pct) * 10) === 0 ? `${indexName}今天平盤，沒什麼動。` : `${indexName}今天${pct > 0 ? '漲' : '跌'} ${f1(Math.abs(pct))}%。`;
+  }
+  const api = { describe, marketLine, marketPlain, SIG, VOICE, PLAIN, DISCLAIMER };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })();

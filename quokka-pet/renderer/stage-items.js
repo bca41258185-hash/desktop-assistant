@@ -9,8 +9,10 @@
   const PLAY = new Set(['badminton', 'volleyball', 'basketball', 'eat']);
   const BALL = { volleyball: 'vball', basketball: 'bball' };
   const SEE = { badminton: '要打羽球嗎？', volleyball: '排球！', basketball: '籃球！', eat: '葉子！好香～', rose: '玫瑰？給我的嗎！', snack: '點心！' };
+  // 旁邊看到的那幾隻說的話：和「被指到的那隻」不一樣（不然兩隻同時講同一句）
+  const WATCH = { badminton: ['有人要打羽球嗎？', '我也想打～'], volleyball: ['我也想玩排球～', '要傳給誰呀？'], basketball: ['我也想玩籃球～', '要傳給誰呀？'], eat: ['聞到葉子的味道了……', '我也想吃～'], rose: ['玫瑰要給誰呀？', '好漂亮的玫瑰……'], snack: ['我也想吃點心……', '點心要給誰呀？'] };
   const LIFE_MS = 60000;
-  let held = null, ring = null, over = null;
+  let held = null, ring = null, over = null, overT = 0;
   const ground = new Set();
 
   const canUse = (a) => a && !a.inPouch && !a.isFollow && !a.releasing;
@@ -26,12 +28,21 @@
   function mk(cls, item) { const el = document.createElement('div'); el.className = cls; el.textContent = ICON[item] || '❔'; S.fxEl.appendChild(el); return el; }
   function setOver(a) {
     if (a === over) return;
+    // 道具移開了：牠剛才那句「給我的嗎」收起來（不然目標已經換別隻，兩隻還掛著同一句）
+    clearTimeout(overT);
+    if (over && over.itemLine && over.bubble.kind === 'say' && over.bubble.textEl.textContent === over.itemLine) over.bubble.hide('say');
+    if (over) over.itemLine = null;
     over = a;
     if (!a) { if (ring) ring.hidden = true; return; }
     if (!ring) { ring = document.createElement('div'); ring.className = 'item-ring'; S.fxEl.appendChild(ring); }
     const r = a.rect; ring.hidden = false;
     Object.assign(ring.style, { left: r.x - 12 + 'px', top: r.y - 8 + 'px', width: r.w + 24 + 'px', height: r.h + 16 + 'px' });
-    if (held && a.mode === 'awake' && canUse(a) && !a.job) a.say(SEE[held.item] || '這是什麼？', { ms: 1400 });
+    // 道具在牠身上停一下（0.15 秒）才開口：只是從牠身上經過不說
+    overT = setTimeout(() => {
+      if (over !== a || !held || a.mode !== 'awake' || !canUse(a) || a.job) return;
+      a.itemLine = SEE[held.item] || '這是什麼？'; a.itemSeeAt = performance.now();
+      a.say(a.itemLine, { ms: 1400 });
+    }, 150);
   }
   function clear() { if (held) held.el.remove(); held = null; setOver(null); }
 
@@ -53,7 +64,7 @@
   async function use(a, item, prepaid) {
     if (a.releasing) { if (prepaid) S.api.refundItem(item); return; }
     if (!canUse(a)) { a.say('我還太小了……', { ms: 1800 }); if (prepaid) S.api.refundItem(item); return; }
-    if (a.mode !== 'awake') { a.say('Zzz……', { ms: 1600 }); if (prepaid) S.api.refundItem(item); return; }
+    if (a.mode !== 'awake') { a.say(`（睡著了……${NAME[item]}放回籃子了）`, { ms: 2600 }); if (prepaid) S.api.refundItem(item); return; }   // 沒用掉：說清楚東西去哪了
     if (PLAY.has(item)) {
       // 球類：多半會去找同伴一起玩（害羞、酷酷的比較常自己玩）；找不到有空的就自己玩
       const ar = (a.traits && a.traits.personality && a.traits.personality.archetype) || 'easy';
@@ -240,7 +251,7 @@
       const now = performance.now();
       for (const a of S.actors.values()) {
         if (a === over || !canUse(a) || a.mode !== 'awake' || a.job || Math.hypot(a.x - x, (a.y - a.h * .5) - y) > 260 || now - (a.itemSeeAt || 0) < 4000) continue;
-        a.itemSeeAt = now; a.say(SEE[held.item] || '那是什麼？', { ms: 1300 });
+        a.itemSeeAt = now; a.say(pickOne(WATCH[held.item] || ['那是什麼？']), { ms: 1300 });
       }
     },
     end(x, y, vx, vy) {

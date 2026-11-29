@@ -515,7 +515,8 @@
           return now - j.t0 < ms;
         },
         start: () => {
-          this.say(d.text, { ms: (seq ? STEP : ms) + 1600, big: d.big });
+          const hold = item.kind === 'note' && Number((item.list[item.list.length - 1] || {}).ms);          // 主行程指定這句要停多久（歡迎那句）
+          this.say(d.text, { ms: hold > 0 ? Math.max(1500, Math.min(12000, hold)) : (seq ? STEP : ms) + 1600, big: d.big });
           if (d.burst) { const p = this.toStage(80, 40); S.burst(p.x, p.y, d.burst); }
           if (S.family) S.family.momReact(this, anim);
         },
@@ -1079,7 +1080,7 @@
     // ---- 滑鼠：單擊摸頭、雙擊開面板、右鍵選單、長摸、拖曳（L0） ----------------------
     bindInput() {
       const el = this.el;
-      let down = null, clickTimer = 0, patIdx = Math.floor(Math.random() * 3);
+      let down = null, clickTimer = 0, pressT = 0, patIdx = Math.floor(Math.random() * 3);
       el.addEventListener('contextmenu', (e) => { e.preventDefault(); S.api.context(this.id); });
       // 目前這一次按下（拖曳）的收尾函式：mouseup 遺失後再按一下、鎖定、舞台藏起來時，都要先把上一次收乾淨，
       // 不然 window 上會多掛一組監聽、舊的拖曳永遠不會放手（舞台一直回報 drag=true，整個桌面都點不到）
@@ -1092,6 +1093,14 @@
         if (endDown) endDown();                                          // 上一次的 mouseup 遺失：先當作在原地放手
         const cur = { x: e.clientX, y: e.clientY, moved: 0, samples: [{ x: e.clientX, y: e.clientY, t: performance.now() }] };
         down = cur;
+        // 按下的當下先輕輕壓扁一下（純 CSS transform，至少維持 0.12 秒），不等 0.25 秒的單擊／雙擊判斷；開始拖曳就取消
+        const t0 = cur.samples[0].t;
+        clearTimeout(pressT); el.classList.remove('press-out'); el.classList.add('pressed');
+        const unpress = (now) => {
+          clearTimeout(pressT);
+          if (now) { el.classList.remove('pressed', 'press-out'); return; }
+          pressT = setTimeout(() => { el.classList.remove('pressed'); el.classList.add('press-out'); pressT = setTimeout(() => el.classList.remove('press-out'), 170); }, Math.max(0, 120 - (performance.now() - t0)));
+        };
         let closed = false;
         const detach = () => { window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up); };
         // 結束這一次按下：只會跑一次；放手的動作出錯也一定解除拖曳狀態
@@ -1100,6 +1109,7 @@
           closed = true; detach();
           if (endDown === finish) endDown = null;
           if (down === cur) down = null;
+          unpress(!!cur.drag);
           if (cur.drag) {
             const a0 = cur.samples[0], b0 = cur.samples[cur.samples.length - 1], dt = Math.max(1, b0.t - a0.t);
             try { cur.drag.release(asClick ? (b0.x - a0.x) / dt : 0, asClick ? (b0.y - a0.y) / dt : 0); }
@@ -1124,7 +1134,7 @@
             cur.moved = Math.max(cur.moved, Math.hypot(ev.clientX - cur.x, ev.clientY - cur.y));
             cur.samples.push({ x: ev.clientX, y: ev.clientY, t: now });
             while (cur.samples.length > 2 && now - cur.samples[0].t > 90) cur.samples.shift();
-            if (!cur.drag && cur.moved >= 5) cur.drag = this.startDrag(cur.x, cur.y);
+            if (!cur.drag && cur.moved >= 5) { unpress(true); cur.drag = this.startDrag(cur.x, cur.y); }
             if (cur.drag) cur.drag.move(ev.clientX, ev.clientY);
           } catch (err) { console.warn('拖曳出錯，強制放手', err); finish(false); }
         };
@@ -1150,7 +1160,8 @@
       if (this.isFollow) { const p = this.toStage(80, 60); S.burst(p.x, p.y, 'hearts'); return; }
       const lines = (this.beh && this.beh.pat) || ['嘿嘿，好舒服。', '耳朵癢癢的！', '再摸一下嘛～'];
       const anim = ANIM.REACT[['pat1', 'pat2', 'spin'][i]];
-      this.requestActivity(3, this.animJob('pat', anim, { endLine: lines[i % lines.length] }));
+      // 台詞在動作一開始就出現（等動作播完才說，使用者會以為沒反應又點一次），留到動作結束後一下子
+      this.requestActivity(3, this.animJob('pat', anim, { start: () => this.say(lines[i % lines.length], { ms: Math.max(2600, anim.dur * 1000 + 900) }) }));
     }
     startPetting() {
       const a = this, beh = this.beh || {};

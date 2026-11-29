@@ -14,7 +14,7 @@
 
   <header class="topbar">
     <h1 class="title">庫卡助理</h1>
-    <button type="button" class="pill-btn" id="globalGear" aria-label="全部庫卡的設定" aria-expanded="false" title="動作、提醒、股票門檻、省電等設定"><span aria-hidden="true">⚙</span>設定</button>
+    <button type="button" class="top-btn" id="globalGear" aria-label="全部設定（所有庫卡共用）" aria-expanded="false" title="所有庫卡共用的設定：提醒、股票、散步、省電…"><span aria-hidden="true">⚙</span>全部設定</button>
   </header>
 
   <!-- 庫卡名單 -->
@@ -46,7 +46,8 @@
     <section id="lists" class="lists"></section>
   </main>
 
-  <footer class="footer" id="footer">
+  <!-- 頁尾：裡面的東西都搬走了，整條不顯示（元素留著，panel.js 還會填） -->
+  <footer class="footer" id="footer" hidden>
     <div class="owner-line" id="ownerLine"></div>
     <div class="play-row" id="playRow" role="group" aria-label="陪我玩"></div>
     <p class="disclaimer" id="disclaimer" hidden>僅供參考，不是投資建議；資料可能延遲</p>

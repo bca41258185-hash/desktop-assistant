@@ -196,6 +196,19 @@
   window.addEventListener('resize', () => {
     S.resizedAt = performance.now();
     const dy = innerHeight - lastH;
+    // 跨過小螢幕的門檻（高度 900）：整體大小係數換了，每隻照比例重算大小、丟掉舊畫格重畫
+    const sc = S.scaleFor(innerHeight);
+    if (sc !== S.SCALE) {
+      const r = sc / S.SCALE; S.SCALE = sc;
+      for (const a of S.actors.values()) {
+        try {
+          a.k *= r; a.w = S.VB.w * a.k; a.h = S.VB.h * a.k;
+          a.el.style.width = a.w + 'px'; a.el.style.height = a.h + 'px';
+          S.purgeFrames(a.id);
+          if (!a.job) a.showRest();
+        } catch (e) { console.warn('換大小出錯，先跳過這隻', a.id, e); }
+      }
+    }
     for (const a of S.actors.values()) {
       const top = Math.min(innerHeight - 4, (a.h || 220) + 8);                  // 最高只能站到整隻還看得到的地方
       if (a.job && a.layer > 1 && !a.releasing) { try { S.failJob(a); } catch (e) { /* 收尾失敗就算了 */ } }

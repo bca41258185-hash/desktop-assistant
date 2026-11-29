@@ -1,4 +1,5 @@
 /* 舞台圖層：全螢幕透明；每隻庫卡是一個絕對定位的元素，移動只改 transform（交給顯示卡） */
+:root { --hl: #ffd36b; }   /* 滑鼠移上去、可以放道具的那隻：同一個黃色 */
 html, body { margin: 0; width: 100%; height: 100%; background: transparent; overflow: hidden; user-select: none; }
 body.hidden #stage, body.hidden #fx { display: none; }
 #stage, #fx { position: absolute; inset: 0; pointer-events: none; }
@@ -14,6 +15,9 @@ body.hidden #stage, body.hidden #fx { display: none; }
 .actor.breathe img { will-change: transform; animation: breathe 3.2s ease-in-out infinite; }
 .actor.breathe.asleep img { animation: breathe-sleep 5.4s ease-in-out infinite; }
 .actor.dragging img { animation: none; }
+/* 按下的當下輕輕壓扁一下（以腳底為基準），放開彈回（.press-out 只掛 0.17 秒）：點了馬上有反應，不用等單擊／雙擊的判斷 */
+.actor.pressed img, .actor.pressed .live { animation: none; transform: scale(1.06, .93); transition: transform .06s ease-out; }
+.actor.press-out img, .actor.press-out .live { animation: none; transition: transform .14s cubic-bezier(.3, 1.5, .5, 1); }
 .actor.dragging { cursor: grabbing; }
 @keyframes breathe { 0%, 100% { transform: scale(1, 1); } 50% { transform: scale(.994, 1.012); } }
 @keyframes breathe-sleep { 0%, 100% { transform: scale(1, 1); } 50% { transform: scale(.99, 1.022); } }
@@ -33,21 +37,25 @@ body.hidden #stage, body.hidden #fx { display: none; }
 .actor .bang { position: absolute; left: 50%; top: 2%; transform: translateX(-50%) scale(.4); font: 900 28px/1 "Noto Sans TC", Arial, sans-serif; color: #e8865a; opacity: 0; pointer-events: none; text-shadow: 0 1px 0 #fff; transition: opacity .12s, transform .18s cubic-bezier(.3, 1.6, .5, 1); }
 .actor.bang-on .bang { opacity: 1; transform: translateX(-50%) scale(1); }
 
-.actor .name { position: absolute; left: 50%; bottom: -2px; transform: translateX(-50%); font: 600 11px/1.6 "Noto Sans TC", "Microsoft JhengHei", "PingFang TC", sans-serif;
-  color: #6b5640; background: rgba(255, 250, 242, .78); border-radius: 8px; padding: 0 7px; white-space: nowrap; pointer-events: none; opacity: 0; transition: opacity .2s; }
+/* 名字：貼在腳的上方（腳底線以上），站在螢幕最底下也看得到；不和頭上的氣泡、捷徑搶位置 */
+.actor .name { position: absolute; left: 50%; bottom: 7.4%; transform: translateX(-50%); font: 600 13px/1.6 "Noto Sans TC", "Microsoft JhengHei", "PingFang TC", sans-serif;
+  color: #5a4632; background: rgba(255, 250, 242, .94); border: 1px solid rgba(190, 160, 120, .5); box-shadow: 0 1px 4px rgba(70, 50, 30, .22); border-radius: 9px; padding: 0 8px; white-space: nowrap; pointer-events: none; opacity: 0; transition: opacity .2s; z-index: 1; }
 .actor:hover .name, .actor.dragging .name { opacity: 1; }
 
 /* 氣泡：大字、圓角、柔和陰影；說話氣泡不接收滑鼠（不擋使用者） */
 .bubble { position: absolute; left: 0; top: 0; max-width: 260px; padding: 9px 15px 10px; border-radius: 18px; background: #fffaf1; color: #4a3a2c;
   font: 600 17px/1.45 "Noto Sans TC", "Microsoft JhengHei", "PingFang TC", sans-serif; box-shadow: 0 6px 18px rgba(70, 50, 30, .18), 0 1px 3px rgba(70, 50, 30, .12);
-  border: 1.5px solid rgba(190, 160, 120, .35); pointer-events: none; opacity: 0; visibility: hidden; transition: opacity .18s, visibility 0s .18s; will-change: transform; word-break: break-word; }
+  border: 1.5px solid rgba(190, 160, 120, .35); pointer-events: none; opacity: 0; visibility: hidden; transition: opacity .18s, visibility 0s .18s; will-change: transform; word-break: break-word; z-index: 20; }   /* 疊放順序：說話氣泡 20–39（越晚出現越上面，JS 設定）＜ 道具籃 40、彈出的道具與捷徑 41 ＜ 提醒氣泡 50 ＜ 拿著的道具 60 */
 .bubble.show { opacity: 1; visibility: visible; transition: opacity .18s; }
 .bubble::after { content: ''; position: absolute; left: var(--tail-x, 50%); bottom: -8px; width: 14px; height: 14px; margin-left: -7px; background: inherit;
   border-right: 1.5px solid rgba(190, 160, 120, .35); border-bottom: 1.5px solid rgba(190, 160, 120, .35); transform: rotate(45deg); border-radius: 0 0 4px 0; }
+/* 上方放不下（站在螢幕頂端附近）時氣泡改放旁邊：尾巴指向側面 */
+.bubble.side-r::after { left: -8px; bottom: auto; top: var(--tail-y, 50%); margin: -7px 0 0; transform: rotate(135deg); }
+.bubble.side-l::after { left: auto; right: -8px; bottom: auto; top: var(--tail-y, 50%); margin: -7px 0 0; transform: rotate(-45deg); }
 .bubble.big { font-size: 20px; }
 .bubble .tone-up { color: #d7322f; }        /* 台股：漲紅 */
 .bubble .tone-down { color: #16894a; }      /* 台股：跌綠 */
-.bubble.alert { pointer-events: auto; cursor: pointer; font-size: 20px; min-width: 200px; max-width: 300px; background: #fff6e0; border-color: #f0b54a; box-shadow: 0 8px 24px rgba(200, 120, 20, .28), 0 1px 3px rgba(70, 50, 30, .15); animation: pulse 2.4s ease-in-out infinite; }
+.bubble.alert { z-index: 50; pointer-events: auto; cursor: pointer; font-size: 20px; min-width: 200px; max-width: 300px; background: #fff6e0; border-color: #f0b54a; box-shadow: 0 8px 24px rgba(200, 120, 20, .28), 0 1px 3px rgba(70, 50, 30, .15); animation: pulse 2.4s ease-in-out infinite; }
 .bubble.alert::after { border-color: #f0b54a; }
 .bubble-btns { display: flex; gap: 8px; margin-top: 8px; }
 .bubble-btns:empty { display: none; }
@@ -78,9 +86,11 @@ body.hidden #stage, body.hidden #fx { display: none; }
 
 @media (prefers-reduced-motion: reduce) {
   .actor img, .bubble.alert { animation: none !important; }
+  .actor.pressed img, .actor.pressed .live { transform: none; }
   .actor.asleep .zz { animation: none; opacity: .7; }
 }
 body.reduce .actor img, body.reduce .bubble.alert { animation: none !important; }
+body.reduce .actor.pressed img, body.reduce .actor.pressed .live { transform: none; }
 body.reduce .actor.asleep .zz { animation: none; opacity: .7; }
 
 /* 落葉雨：從上方飄下（左右擺盪）→ 落地停在地面線上 → 沒人撿就淡出 */
@@ -106,9 +116,9 @@ body.hidden .leaf-fall { display: none; }
 @keyframes drool { 0% { transform: scaleY(.4); opacity: .9; } 70% { transform: scaleY(1.25); opacity: .9; } 85% { transform: scaleY(1.25) translateY(6px); opacity: 0; } 100% { transform: scaleY(.4); opacity: 0; } }
 
 /* 捷徑：游標碰到矮袋鼠時頭上浮出的資料夾／檔案 */
-.shortcuts { position: absolute; inset: 0; pointer-events: none; }
+.shortcuts { position: absolute; inset: 0; pointer-events: none; z-index: 41; }
 .shortcuts .sc { position: absolute; width: 78px; padding: 0; border: 0; background: none; pointer-events: auto; cursor: pointer; text-align: center;
-  font: 12px/1.3 "Microsoft JhengHei", "Noto Sans TC", sans-serif; color: #fff;
+  font: 13px/1.3 "Microsoft JhengHei", "Noto Sans TC", sans-serif; color: #fff;
   opacity: 0; transform: translateY(10px) scale(.85); transition: opacity .16s ease, transform .16s ease; }
 .shortcuts.on .sc { opacity: 1; transform: none; }
 .shortcuts.out .sc { transition-duration: .08s; transition-delay: 0s !important; }   /* 收起來：不要一個一個慢慢退 */
@@ -116,8 +126,11 @@ body.hidden .leaf-fall { display: none; }
   background: rgba(255,250,240,.93); box-shadow: 0 3px 10px rgba(0,0,0,.28); transition: transform .12s ease, box-shadow .12s ease; }
 .shortcuts .ic img { width: 34px; height: 34px; image-rendering: auto; }
 .shortcuts .ic b { font-size: 28px; font-weight: 400; }
-.shortcuts .lab { display: inline-block; max-width: 76px; padding: 1px 6px 2px; border-radius: 8px; background: rgba(40,34,28,.72); word-break: break-all; }   /* 深色小底：什麼顏色的桌布都看得清楚 */
-.shortcuts .sc:hover .ic, .shortcuts .sc:focus-visible .ic { transform: scale(1.15); box-shadow: 0 0 0 3px #ffd36b, 0 3px 12px rgba(0,0,0,.32); }
+/* 名稱：深色小底（什麼顏色的桌布都看得清楚）；一律單行，太長用「…」，副檔名（.lab-b）不截 */
+.shortcuts .lab { display: inline-flex; box-sizing: border-box; max-width: 86px; margin: 0 -4px; padding: 1px 6px 2px; border-radius: 8px; background: rgba(40,34,28,.72); white-space: nowrap; vertical-align: top; }
+.shortcuts .lab-a { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.shortcuts .lab-b { flex: none; }
+.shortcuts .sc:hover .ic, .shortcuts .sc:focus-visible .ic { transform: scale(1.15); box-shadow: 0 0 0 3px var(--hl), 0 3px 12px rgba(0,0,0,.32); }
 .shortcuts .sc:focus { outline: none; }
 .shortcuts .sc.missing .ic { opacity: .5; }
 .shortcuts .sc.opened .ic { transform: scale(.92); }
@@ -128,7 +141,9 @@ body.hidden .leaf-fall { display: none; }
 .item-held { font-size: 38px; filter: drop-shadow(0 8px 6px rgba(0, 0, 0, .3)); z-index: 60; }
 .item-ground { filter: drop-shadow(0 3px 2px rgba(0, 0, 0, .25)); transition: opacity .45s; }
 .item-ground.fade { opacity: 0; }
-.item-ring { position: absolute; border: 3px dashed #ffd86b; border-radius: 50%; pointer-events: none; box-shadow: 0 0 12px rgba(255, 216, 107, .55); z-index: 59; }
+/* 黃色虛線圈外面、裡面各加一圈深色細線：淺色桌布上也看得出來 */
+.item-ring { position: absolute; border: 3px dashed var(--hl); border-radius: 50%; pointer-events: none; box-shadow: 0 0 0 1.5px rgba(74, 58, 44, .6), inset 0 0 0 1.5px rgba(74, 58, 44, .45), 0 0 12px rgba(255, 211, 107, .55); z-index: 59; }
+.item-ring[hidden] { display: none; }
 .bubble .tone-muse { display: block; margin-top: 2px; font-weight: 400; font-size: .88em; color: #6b5a48; }   /* 報股價時牠自己的感想（第二行） */
 .item-hand { position: absolute; left: 0; top: 0; line-height: 1; pointer-events: none; filter: drop-shadow(0 2px 2px rgba(0, 0, 0, .25)); will-change: transform; }   /* 拿在手上的禮物 */
 
@@ -137,23 +152,29 @@ body.hidden .leaf-fall { display: none; }
 .basket[hidden] { display: none; }
 .basket svg { width: 100%; height: 100%; display: block; }
 .basket:hover { filter: drop-shadow(0 4px 5px rgba(0, 0, 0, .3)) brightness(1.06); }
-.basket.wiggle { animation: bkWiggle .6s ease; }
+.basket.wiggle svg { animation: bkWiggle .6s ease; }   /* 晃的是裡面的圖：晃外層的話會連同位移一起轉，籃子整個甩出去幾十 px */
 @keyframes bkWiggle { 0%, 100% { rotate: 0deg; } 25% { rotate: -6deg; } 50% { rotate: 5deg; } 75% { rotate: -3deg; } }
 .basket-fan { position: absolute; inset: 0; pointer-events: none; z-index: 41; }
 .bk-it { position: absolute; width: 48px; height: 48px; border-radius: 50%; border: 0; background: #fffaf0; box-shadow: 0 3px 8px rgba(0, 0, 0, .28);
   font-size: 24px; display: grid; place-items: center; cursor: grab; pointer-events: auto; opacity: 0; transform: scale(.4); transition: opacity .14s, transform .16s cubic-bezier(.3, 1.6, .5, 1); }
 .basket-fan.on .bk-it { opacity: 1; transform: none; }
-.bk-it:hover { transform: scale(1.15) !important; box-shadow: 0 0 0 3px #ffd86b, 0 3px 8px rgba(0, 0, 0, .28); }
+.bk-it:hover { transform: scale(1.15) !important; box-shadow: 0 0 0 3px var(--hl), 0 3px 8px rgba(0, 0, 0, .28); z-index: 1; }
+/* 道具名稱：游標停在道具上才出現，放在弧的外側（--ux／--uy 是往外的方向），樣式同捷徑的深色小標籤 */
+.bk-it .bk-lab { position: absolute; left: calc(50% + var(--ux, 0) * 31px); top: calc(50% + var(--uy, -1) * 31px); transform: translate(calc(-50% + var(--ux, 0) * 50% + var(--sx, 0px)), calc(-50% + var(--uy, -1) * 50%));
+  font: normal 13px/1.3 "Microsoft JhengHei", "Noto Sans TC", sans-serif; color: #fff; padding: 1px 7px 2px; border-radius: 8px; background: rgba(40, 34, 28, .78); white-space: nowrap; pointer-events: none; opacity: 0; transition: opacity .12s; }
+.bk-it:hover .bk-lab { opacity: 1; }
 .bk-it i { position: absolute; right: -4px; bottom: -4px; font-style: normal; font-size: 11px; line-height: 16px; min-width: 16px; padding: 0 4px; border-radius: 8px; background: #9a5420; color: #fff; }
 .bk-it i:empty { display: none; }
-.bk-it.empty { opacity: .4 !important; cursor: not-allowed; }
+.bk-it.empty { cursor: not-allowed; }
+.basket-fan.on .bk-it.empty { background: rgba(255, 250, 240, .45); box-shadow: 0 3px 8px rgba(0, 0, 0, .12); }   /* 用完的：圖示變淡，但名稱標籤（多久後補）要看得清楚 */
+.bk-it.empty > span, .bk-it.empty > i { opacity: .4; }
 .bk-it.shake { animation: bkShake .35s; }
 @keyframes bkShake { 0%, 100% { translate: 0; } 25% { translate: -4px; } 75% { translate: 4px; } }
-@media (prefers-reduced-motion: reduce) { .bk-it { transition: none; } .basket.wiggle, .bk-it.shake { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .bk-it { transition: none; } .basket.wiggle svg, .bk-it.shake { animation: none; } }
 /* 拖著的捷徑圖示、要交給的那隻 */
 .sc-ghost { position: absolute; left: 0; top: 0; width: 52px; height: 52px; border-radius: 14px; background: #fffaf0; box-shadow: 0 8px 14px rgba(0, 0, 0, .3); display: grid; place-items: center; pointer-events: none; z-index: 70; }
 .sc-ghost img { width: 34px; height: 34px; }
-.actor.sc-target, .sc-target { filter: drop-shadow(0 0 6px #ffd86b) drop-shadow(0 0 2px #ffb020); }
+.actor.sc-target, .sc-target { filter: drop-shadow(0 0 6px var(--hl)) drop-shadow(0 0 2px #ffb020); }
 /* 傳球接力：傳之前看對方一眼的視線 */
 .relay-sight { position: absolute; left: 0; top: 0; pointer-events: none; z-index: 55; animation: relaySight .85s ease forwards; }
 @keyframes relaySight { 0% { opacity: 0; } 20%, 80% { opacity: .45; } 100% { opacity: 0; } }

@@ -1,6 +1,6 @@
 // 主行程 v2（規格第 1–4、7 節）：唯一的資料來源與排程中心
 //   Store、Router（事件交給負責的那隻）、ReminderClock、StockService、FolderWatch、PresenceWatch、
-//   StageManager（舞台圖層）、面板、右鍵選單、系統通知
+//   StageManager（舞台圖層）、面板、右鍵選單、系統匣、系統通知
 // 面板與舞台之間不直接溝通；所有修改經這裡驗證後寫入，再廣播完整快照給面板、必要的事件給舞台。
 const { app, BrowserWindow, ipcMain, dialog, screen, Menu, Notification, powerMonitor, net, shell, nativeImage } = require('electron');
 // 面板／舞台送來的參數是 null 時當成沒給（各處的 ({ a, b } = {}) 預設值擋不住 null，會丟例外）
@@ -24,6 +24,7 @@ const postcard = require('./postcard');
 const { createFolderWatch } = require('./folder-watch');
 const { createPosSaver } = require('./pos-saver');
 const { createPerfSender } = require('./perf');
+const { panelBounds } = require('./panel-place');
 const { transferProblem, transferDupes } = require('./owner-ops');
 const TRANSFER_KEY = { stock: (x) => x.symbol };      // 轉移時要去重的種類
 const { createRomance } = require('./romance');
@@ -37,11 +38,16 @@ const ROOT = path.join(__dirname, '..');
 const KINDS = Object.assign(Object.create(null), { task: 'tasks', reminder: 'reminders', stock: 'stocks', folder: 'folders' });
 const ACTIONS = new Set(['badminton', 'volleyball', 'basketball', 'eat', 'hop', 'nap']);
 const NAMES = ['庫卡', '工地鼠', '股票鼠', '小助理', '資料夾鼠', '阿跳', '小麥', '團團'];
+const WELCOME_LINE = '嗨，我是庫卡！點兩下我可以交代事情，按右鍵有選單';
+const HIDE_LINE = '我們先躲 30 分鐘，想提早叫我們就點右下角的小圖示';
+const SHORTCUT_LINE = '我在桌面放了一個捷徑，之後從那裡找我';
+let tray = null;                       // 系統匣圖示：放在模組層，不會被回收（被回收圖示就不見了）
 
 function start() {
   // ---- 資料：正式切換（config-v2.json → config.json，規格第 2.1 節）----------------
   const dir = app.getPath('userData');
   const file = path.join(dir, 'config.json'), v2file = path.join(dir, 'config-v2.json');
+  const fresh = !fs.existsSync(file) && !fs.existsSync(v2file);          // 完全沒有設定檔＝第一次使用（升級上來的一定有）
   try {
     if (fs.existsSync(v2file)) {
       const bak = path.join(dir, 'config.v1.bak.json');
@@ -63,6 +69,7 @@ function start() {
     if (!q.home && q.pos) { q.home = q.pos; delete q.pos; }
   });
   data.settings.defaultOwner = data.settings.defaultOwner && qById(data.settings.defaultOwner) ? data.settings.defaultOwner : data.quokkas[0].id;
+  if (fresh) data.settings.welcome = 'pending';                          // 第一次使用的歡迎（舞台準備好後做一次，做完改成 done）
   store.saveNow();
 
   function qById(id) { return data.quokkas.find((q) => q.id === id); }
@@ -157,11 +164,13 @@ function start() {
   setInterval(() => { try { const ch = romance.dailyDecay(); if (ch && ch.length) saveAffinitySoon(); sweepReminders(); syncCrush(); } catch (e) {} }, 5 * 60000);   // 感情以半小時為單位：每 5 分鐘檢查一次變淡（有變就存）
 
   let panel = null;
-  function createPanel() {
-    // 預設開大一點：寬 720、高度幾乎整個工作區，靠螢幕左邊
-    const wa = screen.getPrimaryDisplay().workArea, pw = Math.min(720, wa.width - 40), ph = Math.min(1000, wa.height);
+  function createPanel(qid) {
+    // 開在被點那隻的旁邊（牠在螢幕右半就開在左邊，反之右邊），底下留牠站的高度，不蓋住牠；大小照使用者上次調的（lib/panel-place.js）
+    const wa = screen.getPrimaryDisplay().workArea;
+    const q = qById(qid) || qById(data.settings.defaultOwner) || data.quokkas[0], p = q && (positions[q.id] || q.home);
+    const b = panelBounds({ wa, qx: p && isNum(p.x) ? wa.x + p.x : null, size: data.settings.panelSize });
     panel = new BrowserWindow({
-      width: pw, height: ph, x: wa.x + 40, y: wa.y + Math.max(0, Math.round((wa.height - ph) / 2)), minWidth: 360, minHeight: 480, show: false, title: '庫卡助理', icon: path.join(ROOT, 'assets', 'icon.ico'), backgroundColor: '#f6efe3', autoHideMenuBar: true,
+      width: b.width, height: b.height, x: b.x, y: b.y, minWidth: 360, minHeight: Math.min(480, b.height), show: false, title: '庫卡助理', icon: path.join(ROOT, 'assets', 'icon.ico'), backgroundColor: '#f6efe3', autoHideMenuBar: true,
       webPreferences: { preload: path.join(ROOT, 'panel-preload.js'), contextIsolation: true, nodeIntegration: false }
     });
     panel.loadFile(path.join(ROOT, 'renderer', 'panel.html'));
@@ -170,13 +179,16 @@ function start() {
     // 最小化或藏起來的時候可能沒收到更新：叫回來（restore／show／focus）時補送一份完整快照
     const resync = () => { if (panel && !panel.isDestroyed() && !panel.webContents.isCrashed() && !panel.webContents.isLoading()) panel.webContents.send('store:changed', snapshot()); };
     for (const ev of ['restore', 'show', 'focus']) panel.on(ev, resync);
+    // 使用者自己拉過大小：記下來，下次照他的
+    const win = panel;
+    win.on('resized', () => { if (win.isDestroyed() || win.isMaximized() || win.isMinimized()) return; const [w, h] = win.getSize(); data.settings.panelSize = { w, h }; store.save(); });
   }
   // 只有面板開著、看得到時才傳資料給它
   const panelLive = () => panel && !panel.isDestroyed() && panel.isVisible();
   const toPanel = (ch, payload) => { if (panelLive()) panel.webContents.send(ch, payload); };
   function showPanel(qid) {
     if (panel && !panel.isDestroyed() && panel.webContents.isCrashed()) { try { panel.destroy(); } catch (e) { /* 已經關了 */ } panel = null; }
-    if (!panel || panel.isDestroyed()) createPanel();
+    if (!panel || panel.isDestroyed()) createPanel(qid);
     const go = () => { panel.show(); panel.focus(); if (qid) panel.webContents.send('panel:select', { qid }); };
     if (panel.webContents.isLoading()) panel.webContents.once('did-finish-load', go); else go();
   }
@@ -264,27 +276,33 @@ function start() {
   const archetypeOf = (qid) => { const q = qById(qid); return (q && q.traits.personality && q.traits.personality.archetype) || 'easy'; };
   // 這一隻自己的說話方式：個性類型＋五項個性數值＋喜好＋嗜好＋年紀
   const voiceOf = (qid) => { const q = qById(qid), P = q && q.traits.personality; return P ? { archetype: P.archetype, personality: P, likes: P.likes, hobbies: P.hobbies, stage: q.traits.stage } : { archetype: 'easy' }; };
-  async function stockReport(stock, qid) {
+  async function stockReport(stock, qid, { plain = false } = {}) {
     const h = await history.daily(stock.symbol, stock.market, stock.ex);
     if (!h.ok) return { ok: false, message: h.reason };
     const a = analyze(withToday(h.bars, quotes[stock.symbol]), { market: stock.market });
-    const r = talk.describe(a, { name: stock.name || stock.symbol, symbol: stock.symbol, ...voiceOf(qid || stock.owner) });
+    const r = talk.describe(a, { name: stock.name || stock.symbol, symbol: stock.symbol, plain, ...voiceOf(qid || stock.owner) });
     return { ok: true, report: r, score: a.ok ? a.signals[0].score : 0, values: a.ok ? a.v : null };
   }
-  async function marketReport(market, qid) {
+  // 大盤今天漲還是跌，一句白話
+  async function marketReport(market) {
     const idx = INDEX[market] || INDEX.tw, h = await history.daily(idx.symbol, market);
     if (!h.ok) return null;
-    return talk.marketLine(analyze(h.bars, { market: 'index' }), { indexName: idx.name, ...voiceOf(qid) });
+    return talk.marketPlain(analyze(h.bars, { market: 'index' }), { indexName: idx.name }) || null;
   }
-  // 讓某一隻講牠盯的股票裡「今天最有事」的那一檔（沒有盯股票就講大盤）
+  // 讓某一隻講牠盯的股票裡「今天最有事」的那一檔。桌面氣泡一律用白話版（不講均線、RSI、MACD 這些術語）。
+  //   沒有盯股票：只說一句大盤漲跌；整份清單都沒有股票的話，再教一句怎麼加
   async function tellMarket(qid, { brief = false } = {}) {
     const mine = data.stocks.filter((x) => x.owner === qid);
-    if (!mine.length) { const line = await marketReport('tw', qid); event(qid, 'note', { text: line || '我今天拿不到大盤的資料。' }); return; }
-    const reps = (await Promise.all(mine.map((st) => stockReport(st, qid)))).filter((r) => r.ok).sort((x, y) => y.score - x.score);
+    if (!mine.length) {
+      const line = await marketReport('tw');
+      event(qid, 'note', { text: (line || '我今天拿不到大盤的資料。') + (data.stocks.length ? '' : '想盯哪一檔，在清單打代號（例如 2330）') });
+      return;
+    }
+    const reps = (await Promise.all(mine.map((st) => stockReport(st, qid, { plain: true })))).filter((r) => r.ok).sort((x, y) => y.score - x.score);
     if (!reps.length) { event(qid, 'note', { text: '我今天拿不到股價的歷史資料，晚點再試。' }); return; }
     const r = reps[0].report;
     event(qid, 'note', { text: r.headline, long: true });
-    for (const line of r.lines.slice(0, brief ? 1 : 3)) event(qid, 'note', { text: line, long: true });
+    for (const line of r.lines.slice(0, brief ? 1 : 2)) event(qid, 'note', { text: line, long: true });
     if (!brief) event(qid, 'note', { text: r.disclaimer });
   }
   // 收盤後自動講一次（每個市場每天一次；使用者不在時留到回來再講）
@@ -650,13 +668,15 @@ function start() {
     if (kind === 'stock') syncWatchlist();
     if (kind === 'reminder') { if (it.ringing) clearAlert(it); clock.schedule(); }
     const token = newId('u'); undoBox.set(token, { kind, it, i });
-    setTimeout(() => undoBox.delete(token), 5000);           // 5 秒內可以復原
+    // 最後一次刪除後 5 秒內都可以復原：連續刪好幾項時，前面幾項的期限一起往後延（清單的提示條是累計的）
+    for (const [tk, u] of undoBox) { clearTimeout(u.timer); u.timer = setTimeout(() => undoBox.delete(tk), 5000); }
+    while (undoBox.size > 30) undoBox.delete(undoBox.keys().next().value);
     changed();
     return { ok: true, undoToken: token };
   });
   ipcMain.handle('item:undo', (e, token) => {
     const u = undoBox.get(token); if (!u) return { ok: false };
-    undoBox.delete(token);
+    clearTimeout(u.timer); undoBox.delete(token);
     const list = data[KINDS[u.kind]];
     if (!qById(u.it.owner)) u.it.owner = data.settings.defaultOwner;
     list.splice(Math.min(u.i, list.length), 0, u.it);
@@ -772,9 +792,19 @@ function start() {
     const to = fits || null;
     const what = !n ? '' : to ? `牠負責的 ${n} 件事會交給${to.name}。` : `其他庫卡都放不下牠負責的 ${n} 件事，這些事會一起刪除。`;
     const { response: r } = await dialog.showMessageBox({ type: 'question', title: '放生', message: `要放生${q.name}嗎？`,
-      detail: `會有一隻禿鷹飛過來，把牠帶回大自然。${what}放生以後牠就不會回來了。`, buttons: ['放生', '取消'], defaultId: 1, cancelId: 1, noLink: true });
+      detail: releaseDetail(q, what), buttons: ['放生', '取消'], defaultId: 1, cancelId: 1, noLink: true });
     if (r !== 0 || !qById(qid)) return;
     removeQuokka(qid, to ? to.id : 'delete', true);
+  }
+  // 放生確認框的說明（和面板一致）：牠會離開、之後寄明信片回來、回信可以請牠回來；懷孕、有伴侶、帶著小袋鼠時各加一行警告
+  function releaseDetail(q, what) {
+    const warn = [];
+    if (romance.deleteWarning(q.id) === 'pregnant') warn.push(`⚠ ${q.name}懷孕中，放生後寶寶不會出生。`);
+    const mate = qById(partnerId(q.id));
+    if (mate) warn.push(`⚠ ${q.name}和${mate.name}是一對，放生後${mate.name}會恢復單身。`);
+    const kid = q.joey && qById(q.joey.id);
+    if (kid) { const dad = kid.dad && kid.dad !== q.id && kid.mom === q.id ? qById(kid.dad) : null; warn.push(`⚠ ${q.name}還帶著小袋鼠${kid.name}，放生後${kid.name}會${dad && !dad.joey ? `交給${dad.name}帶` : '提早自己獨立'}。`); }
+    return ['會有一隻禿鷹飛過來把牠帶走。牠會離開，之後會寄明信片回來；回信可以請牠回來。', what, ...warn].filter(Boolean).join('\n');
   }
   ipcMain.handle('quokka:delete-warning', (e, { qid } = {}) => ({ warning: romance.deleteWarning(qid) }));
   ipcMain.handle('quokka:play', (e, { qid, action } = {}) => {
@@ -884,7 +914,22 @@ function start() {
     // 重新載入（當掉、沒回應）後：補送目前的離開／鎖定狀態（開機時的已在上面的待送事項裡）
     if (away && !backlog.some(([ch]) => ch === 'presence')) e.sender.send('presence', { away, locked, sleep: sleeping, digest: null });
     if (hiddenUntil > Date.now()) e.sender.send('stage:hide', { until: hiddenUntil });
+    welcome();
   });
+  // 第一次使用（全新、沒有設定檔）：舞台準備好後自動打開一次清單，第一隻說一句怎麼用。只做一次（settings.welcome）
+  let greeted = data.settings.welcome !== 'pending';
+  const afterGreet = [];                                 // 要接在歡迎那句後面說的（桌面捷徑）：不和它疊在一起
+  function welcome() {
+    if (data.settings.welcome !== 'pending') return;
+    data.settings.welcome = 'done'; store.save();
+    setTimeout(() => {
+      const q = firstQ();
+      try { showPanel(q.id); } catch (e) { console.error('打開清單失敗:', e.message); }
+      event(q.id, 'note', { text: WELCOME_LINE, ms: 8000 });
+      greeted = true;
+      setTimeout(() => { for (const f of afterGreet.splice(0)) f(); }, 8300);   // 歡迎那句停 8 秒，講完才接下一句
+    }, 1500);                                            // 等牠們站好再說
+  }
   // 位置沒變就不寫；有變的最快每 10 秒寫一次（結束程式前一定寫入）
   const savePos = (e, { id, qid, pos, x, y } = {}) => {
     const q = qById(qid || id), px = pos ? pos.x : x, py = pos ? pos.y : y;
@@ -1153,30 +1198,67 @@ function start() {
       } catch (err) { /* 沒有語錄就算了 */ }
     };
     const play = (a, label) => ({ label, click: () => toStage('q:play', { qid, action: a }) });
+    const grown = data.quokkas.filter((x) => romance.canOwnTasks(x)).length;      // 能接任務的（不算小袋鼠）有幾隻
+    // 順序：最常用的在上面；藏起來、結束放一組；放生（不常用、要小心）單獨放最下面
     stage.popupMenu(Menu.buildFromTemplate([
+      { label: '打開清單', click: () => showPanel(qid) },
       { label: `${q.name} 說一句話`, click: say },
       { label: '今天股市怎麼了？', click: () => tellMarket(qid).catch(() => {}) },
-      { label: '陪我玩', submenu: [play('badminton', '羽球'), play('volleyball', '排球'), play('basketball', '籃球'), play('eat', '吃葉子'), play('hop', '跳一跳'), play('nap', '打盹')] },
-      { label: '打開面板', click: () => showPanel(qid) },
-      { label: '送禮物', enabled: romance.canOwnTasks(q), submenu: Object.entries(GIFTS).map(([k, g]) => ({ label: `${g.icon} ${g.name}（剩 ${items()[k].n}）`, enabled: items()[k].n > 0, click: () => { const r = giveGift(qid, k); if (!r.ok) event(qid, 'note', { text: r.message }); } })) },
+      { label: '陪我玩', submenu: [play('badminton', '羽球'), play('volleyball', '排球'), play('basketball', '籃球'), play('eat', '吃葉子'), play('hop', '跳一跳')] },
+      // 只有一隻時沒有對象可以送：變灰（和「放生」一致）
+      { label: '送禮物', enabled: romance.canOwnTasks(q) && grown > 1, submenu: Object.entries(GIFTS).map(([k, g]) => ({ label: `${g.icon} ${g.name}（剩 ${items()[k].n}）`, enabled: items()[k].n > 0, click: () => { const r = giveGift(qid, k); if (!r.ok) event(qid, 'note', { text: r.message }); } })) },
       { type: 'separator' },
-      { label: `放生${q.name}…`, enabled: romance.canOwnTasks(q) ? data.quokkas.filter((x) => romance.canOwnTasks(x)).length > 1 : true, click: () => confirmRelease(qid) },
-      // 有提醒在響時不能藏；選單打開後才開始響的，點下去時再檢查一次
-      { label: '暫時藏起來 30 分鐘', enabled: !data.reminders.some((r) => r.ringing), click: () => {
-        if (data.reminders.some((r) => r.ringing)) { event(qid, 'note', { text: '有提醒在響，先按「知道了」再藏起來喔' }); return; }
-        hideAll(30);
-      } },
-      { label: '結束庫卡助理', click: () => { app.isQuitting = true; app.quit(); } }
+      // 有提醒在響時不能藏；選單打開後才開始響的，點下去時再檢查一次（requestHide 裡）
+      { label: '全部藏起來 30 分鐘', enabled: !data.reminders.some((r) => r.ringing), click: () => requestHide(qid) },
+      { label: '結束庫卡助理', click: quitApp },
+      { type: 'separator' },
+      { label: `放生${q.name}…`, enabled: romance.canOwnTasks(q) ? grown > 1 : true, click: () => confirmRelease(qid) }
     ]), e.sender);
   });
+  const quitApp = () => { app.isQuitting = true; app.quit(); };
+  const firstQ = () => qById(data.settings.defaultOwner) || data.quokkas.find((x) => romance.canOwnTasks(x)) || data.quokkas[0];
+  // 藏起來：先讓被點的那隻（從系統匣按的就是預設那隻）說一句怎麼叫回來，約 2.5 秒後才真的藏
+  let hideSoon = null;
+  function requestHide(qid) {
+    const who = (qById(qid) || firstQ()).id;
+    if (data.reminders.some((r) => r.ringing)) { event(who, 'note', { text: '有提醒在響，先按「知道了」再藏起來喔' }); return false; }
+    if (!stageVisible || hideSoon) return false;
+    event(who, 'note', { text: HIDE_LINE });
+    hideSoon = setTimeout(() => { hideSoon = null; if (!data.reminders.some((r) => r.ringing)) hideAll(30); }, 2600);   // 這 2.6 秒內開始響的：不藏
+    return true;
+  }
+
+  // ---- 系統匣圖示：打開清單／全部藏起來 30 分鐘（藏著時是「叫庫卡回來」）／結束；左鍵點圖示＝打開清單 ----
+  //   庫卡藏起來以後桌面上什麼都沒有，這裡是把牠叫回來的入口。QUOKKA_NO_TRAY=1 時不建立（測試用）。
+  function openFromTray() { unhide(); showPanel(); }
+  function trayMenu() {
+    return Menu.buildFromTemplate([
+      { label: '打開清單', click: openFromTray },
+      stageVisible ? { label: '全部藏起來 30 分鐘', click: () => requestHide(null) } : { label: '叫庫卡回來', click: () => unhide() },
+      { label: '結束庫卡助理', click: quitApp }
+    ]);
+  }
+  function refreshTray() { if (tray && !tray.isDestroyed()) { try { tray.setContextMenu(trayMenu()); } catch (e) { /* 圖示不在了就算了 */ } } }
+  function removeTray() { if (tray) { try { if (!tray.isDestroyed()) tray.destroy(); } catch (e) { /* 已經移除 */ } tray = null; } }
+  function setupTray() {
+    if (process.env.QUOKKA_NO_TRAY === '1' || tray) return;
+    const { Tray } = require('electron');
+    tray = new Tray(path.join(ROOT, 'assets', process.platform === 'win32' ? 'icon.ico' : 'icon.png'));
+    tray.setToolTip('庫卡助理');
+    tray.on('click', openFromTray);
+    refreshTray();
+    for (const ev of ['before-quit', 'will-quit', 'quit']) app.on(ev, removeTray);       // 結束時把圖示拿掉（不然會留一個點不動的殘影）
+  }
   ipcMain.on('perf:stats', () => {});
   let hideTimer = null, hiddenUntil = 0;
   function unhide() {
     clearTimeout(hideTimer); hideTimer = null; hiddenUntil = 0;
+    clearTimeout(hideSoon); hideSoon = null;
     if (stageVisible) return;
     for (const st of stage.stages.values()) if (!st.win.isDestroyed()) st.win.showInactive();
     stageVisible = true; stage.pause(away);
     toStage('stage:hide', { hide: false });
+    refreshTray();
   }
   function hideAll(mins) {
     clearTimeout(hideTimer);
@@ -1185,12 +1267,14 @@ function start() {
     for (const st of stage.stages.values()) if (!st.win.isDestroyed()) st.win.hide();
     stageVisible = false; stage.pause(true);
     hideTimer = setTimeout(unhide, mins * 60000);
+    refreshTray();
   }
 
   // ---- 啟動 ------------------------------------------------------------------------
   // 各子系統各自保護：任何一個失敗都不能讓提醒排不起來
   const boot = (name, fn) => { try { fn(); } catch (e) { console.error(`啟動 ${name} 失敗:`, e); } };
   boot('舞台', () => stage.start());              // 面板等使用者第一次打開才建立
+  boot('系統匣', () => setupTray());
   boot('提醒', () => clock.check());              // 先處理錯過的提醒，再排下一個
   boot('股價', () => { syncWatchlist(); stocks.start(); });
   try { romance.refreshAges(); romance.dailyDecay(); sweepReminders(); } catch (e) {}
@@ -1220,12 +1304,17 @@ function start() {
         let cur = null; try { cur = shell.readShortcutLink(lnk); } catch (e) { /* 讀不到就不動它 */ }
         if (cur && (cur.target !== want.target || cur.icon !== want.icon)) shell.writeShortcutLink(lnk, 'update', want);
       } else if (!data.settings.shortcutMade) {
-        if (shell.writeShortcutLink(lnk, 'create', want)) { data.settings.shortcutMade = true; store.save(); }
+        if (shell.writeShortcutLink(lnk, 'create', want)) {
+          data.settings.shortcutMade = true; store.save();
+          // 告訴使用者桌面多了一個捷徑；第一次使用的歡迎還沒說就排在它後面（同一隻的話會排隊，不會兩句疊在一起）
+          const say = () => event(firstQ().id, 'note', { text: SHORTCUT_LINE });
+          if (greeted) say(); else afterGreet.push(say);
+        }
       }
     } catch (e) { /* 捷徑建不出來不影響使用 */ }
   }
   setTimeout(desktopShortcut, 3000);
-  return { store, stage, data, showPanel, unhide, stocks, quotes, layers, positions, folderWatch, posSaver, perf };
+  return { store, stage, data, showPanel, unhide, requestHide, stocks, quotes, layers, positions, folderWatch, posSaver, perf };
 }
 
 module.exports = { start };

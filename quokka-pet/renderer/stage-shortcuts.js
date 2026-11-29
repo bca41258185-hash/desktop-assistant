@@ -1,15 +1,29 @@
 // 捷徑：游標碰到某隻短尾矮袋鼠 → 頭上浮出牠負責的資料夾／檔案（Windows 本來的圖示），排成弧形；
+//   游標要在牠身上停約 0.25 秒才浮出（只是路過不會彈出來擋住一整排）；牠有提醒在響時不浮出（提醒氣泡的按鈕優先）；
 //   滑過去會放大，點一下打開。游標離開矮袋鼠和捷徑超過 0.12 秒就收起來。
 //   也可以把檔案或資料夾拖到矮袋鼠身上，加進牠的捷徑。
 //   滑鼠事件：舞台平常是穿透的，但游標移動會轉送進來（forward），所以用 mousemove 判斷游標在不在矮袋鼠上；
 //   捷徑浮出來時，把它們的範圍一起回報（S.reportRects），主行程就會讓那一塊可以點。
 (function () {
   const S = window.Stage;
-  const MAX = 12, ROW = 6, ICON = 52, CELL = 78, HIDE_MS = 120;
-  let fan = null;          // { qid, el, rects, items }
-  let hideTimer = 0, loading = '', mx = -1, my = -1;
+  const MAX = 12, ROW = 6, ICON = 52, CELL = 78, HIDE_MS = 120, SHOW_MS = 250;
+  let fan = null;          // { qid, el, rects, items, top }
+  let hideTimer = 0, showTimer = 0, showFor = '', loading = '', mx = -1, my = -1;
   const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-  const short = (t, n) => (t.length > n ? t.slice(0, n - 1) + '…' : t);
+  // 名稱一律單行；太長就截掉中間、補「…」，檔案的副檔名留著（浮出來時每個名稱量一次字寬，不是每格量）
+  const LAB_W = 74, LAB_FONT = '13px "Microsoft JhengHei", "Noto Sans TC", sans-serif';   // 和 stage.css 的 .shortcuts .sc／.lab 一致（86 − 左右留白 12）
+  let ctx = null;
+  function label(it) {
+    const name = String(it.name || '').slice(0, 80), m = it.dir ? null : /^(.+?)(\.[A-Za-z0-9]{1,5})$/.exec(name);
+    let head = [...(m ? m[1] : name)], tail = m ? m[2] : '';
+    if (!ctx) { ctx = document.createElement('canvas').getContext('2d'); ctx.font = LAB_FONT; }
+    const wide = (t) => ctx.measureText(t).width;
+    if (wide(head.join('') + tail) > LAB_W) {
+      while (head.length > 1 && wide(head.join('') + '…' + tail) > LAB_W) head.pop();
+      tail = '…' + tail;
+    }
+    return `<span class="lab"><span class="lab-a">${esc(head.join(''))}</span>${tail ? `<span class="lab-b">${esc(tail)}</span>` : ''}</span>`;
+  }
   const inRect = (r, x, y, pad = 0) => r && x >= r.x - pad && x <= r.x + r.w + pad && y >= r.y - pad && y <= r.y + r.h + pad;
 
   function hide() {
@@ -18,6 +32,7 @@
     const el = fan.el; fan = null; loading = '';
     el.classList.add('out'); el.classList.remove('on'); setTimeout(() => el.remove(), 90);
     S.reportRects();
+    if (S.layoutBubbles) S.layoutBubbles();                              // 牠的氣泡回到頭上
   }
   // 排位置：頭頂上方一道平緩的弧（左右兩端稍微低一點），間距固定不會重疊；超過 6 個再往上排一排
   const GAP = 86, LIFT = 92, BEND = .0013;
@@ -42,16 +57,16 @@
     try { items = (await S.api.shortcuts(a.id)) || []; } catch (e) { items = []; }
     if (loading !== a.id || !S.actors.has(a.id)) return;
     loading = '';
-    if (!items.length || a.dragging || pressed || S.mode === 'hidden') return;          // 等清單的時候按下去了（要拖曳）：不浮出
+    if (!items.length || a.dragging || pressed || S.mode === 'hidden' || a.alerts.length) return;          // 等清單的時候按下去了（要拖曳）：不浮出
     items = items.slice(0, MAX);
     const pos = layout(a, items.length), el = document.createElement('div');
     el.className = 'shortcuts';
     el.innerHTML = items.map((it, i) => `<button type="button" class="sc${it.missing ? ' missing' : ''}" data-id="${esc(it.id)}" title="${esc(it.path)}${it.missing ? '（找不到）' : ''}"
       style="left:${Math.round(pos[i].x - CELL / 2)}px;top:${Math.round(pos[i].y - ICON / 2)}px;transition-delay:${i * 25}ms">
-      <span class="ic">${it.dir ? FOLDER : it.icon ? `<img src="${esc(it.icon)}" alt="" draggable="false">` : '<b>📄</b>'}</span><span class="lab">${esc(short(it.name, 14))}</span></button>`).join('');
+      <span class="ic">${it.dir ? FOLDER : it.icon ? `<img src="${esc(it.icon)}" alt="" draggable="false">` : '<b>📄</b>'}</span>${label(it)}</button>`).join('');
     document.getElementById('fx').appendChild(el);
-    const rects = pos.map((p) => ({ id: a.id, kind: 'shortcut', x: Math.round(p.x - CELL / 2), y: Math.round(p.y - ICON / 2 - 6), w: CELL, h: ICON + 40 }));
-    fan = { qid: a.id, el, rects, items };
+    const rects = pos.map((p) => ({ id: a.id, kind: 'shortcut', x: Math.round(p.x - CELL / 2), y: Math.round(p.y - ICON / 2 - 6), w: CELL, h: ICON + 34 }));
+    fan = { qid: a.id, el, rects, items, top: Math.min(...rects.map((r) => r.y)) };
     // 右鍵：主行程跳出選單（打開、在檔案總管中顯示、複製路徑、交給…、移除）
     el.addEventListener('contextmenu', (e) => {
       const b = e.target.closest('.sc'); if (!b) return;
@@ -67,6 +82,18 @@
     });
     requestAnimationFrame(() => el.classList.add('on'));
     S.reportRects();
+    if (S.layoutBubbles) S.layoutBubbles();                              // 牠正在說話：氣泡移到扇形最上排的上方
+  }
+  // 停留一下才浮出：時間到了游標還在同一隻身上才算
+  const cancelShow = () => { clearTimeout(showTimer); showTimer = 0; showFor = ''; };
+  function showSoon(a) {
+    if (showFor === a.id) return;
+    cancelShow(); showFor = a.id;
+    showTimer = setTimeout(() => {
+      showTimer = 0; showFor = '';
+      const b = actorAt(mx, my);
+      if (b && b.id === a.id && !b.dragging && !pressed && b.mode === 'awake' && !b.alerts.length && !(sdrag && sdrag.on)) show(b);
+    }, SHOW_MS);
   }
   // 游標在哪一隻上（越前面的越優先）
   function actorAt(x, y) {
@@ -79,21 +106,22 @@
     if (sdrag && sdrag.on) return;                                       // 正在拖捷徑圖示：不浮出別隻的捷徑
     const a = actorAt(x, y);
     const overFan = fan && fan.rects.some((r) => inRect(r, x, y, 6));
-    if (a && !a.dragging && !pressed && a.mode === 'awake' || overFan) {
+    if (a && !a.dragging && !pressed && a.mode === 'awake' && !a.alerts.length || overFan) {
       clearTimeout(hideTimer); hideTimer = 0;
-      if (a && !overFan && (!fan || fan.qid !== a.id)) show(a);
+      if (a && !overFan && (!fan || fan.qid !== a.id)) showSoon(a); else cancelShow();
       return;
     }
+    cancelShow();
     // 從矮袋鼠移到捷徑中間的空隙：給一點時間
     if ((fan || loading) && !hideTimer) hideTimer = setTimeout(() => { hideTimer = 0; if (!actorOrFan(mx, my)) { loading = ''; hide(); } }, HIDE_MS);
   }
   const actorOrFan = (x, y) => { const a = actorAt(x, y); return (a && fan && a.id === fan.qid) || (fan && fan.rects.some((r) => inRect(r, x, y, 6))); };
   document.addEventListener('mousemove', (e) => onMove(e.clientX, e.clientY), { passive: true });
   // 主行程送來的游標位置（舞台穿透時 mousemove 不一定到得了）
-  if (S.api.onCursor) S.api.onCursor((p) => { if (p && (fan || hideTimer)) onMove(p.x, p.y); });
+  if (S.api.onCursor) S.api.onCursor((p) => { if (p && (fan || hideTimer || showTimer)) onMove(p.x, p.y); });
   // 按住（準備拖曳矮袋鼠）的時候不浮出；按下去就收起來
   let pressed = false;
-  document.addEventListener('mousedown', (e) => { if (e.target.closest('.shortcuts')) return; pressed = true; loading = ''; hide(); }, true);
+  document.addEventListener('mousedown', (e) => { if (e.target.closest('.shortcuts')) return; pressed = true; loading = ''; cancelShow(); hide(); }, true);
   window.addEventListener('mouseup', () => { pressed = false; }, true);
   window.addEventListener('blur', () => { pressed = false; });
 
@@ -145,5 +173,5 @@
   document.addEventListener('pointercancel', (e) => sEnd(e, true), true);
 
   if (S.api.onShortcutsChanged) S.api.onShortcutsChanged(() => { if (S.Shortcuts && !(sdrag && sdrag.on)) S.Shortcuts.refresh(); });
-  S.Shortcuts = { dragging: () => !!(sdrag && sdrag.on), hide, rects: () => (fan ? fan.rects : []), refresh: () => { if (fan) { const q = S.actors.get(fan.qid); hide(); if (q) show(q); } } };
+  S.Shortcuts = { dragging: () => !!(sdrag && sdrag.on), hide, rects: () => (fan ? fan.rects : []), topOf: (qid) => (fan && fan.qid === qid ? fan.top : null), refresh: () => { if (fan) { const q = S.actors.get(fan.qid); hide(); if (q) show(q); } } };
 })();

@@ -57,7 +57,7 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 /* ---- 名單 ---- */
 .roster {
   display: flex; gap: 4px; padding: 6px 10px 8px; overflow-x: auto; flex: 0 0 auto;
-  scrollbar-width: thin; border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
 }
 .chip {
   display: flex; flex-direction: column; align-items: center; gap: 3px;
@@ -92,7 +92,7 @@ body.dragging .chip[data-drop] { background: var(--surface-2); border-style: das
 
 /* ---- 名單的「更多…」 ---- */
 .roster-more {
-  flex: 0 1 auto; max-height: min(320px, 45vh); display: flex; flex-direction: column; min-height: 0;
+  flex: 0 0 auto; max-height: min(320px, 45vh); display: flex; flex-direction: column; min-height: 0;   /* 不可以被下面的清單壓扁（曾經被壓到只剩 6px）；名單太長自己捲 */
   padding: 8px 10px; border-bottom: 1px solid var(--line); background: var(--surface);
 }
 .roster-more[hidden] { display: none; }
@@ -368,7 +368,7 @@ body.dragging .chip[data-drop] { background: var(--surface-2); border-style: das
 
 /* 復原提示 */
 .toast {
-  position: fixed; left: 50%; bottom: 92px; transform: translateX(-50%); max-width: calc(100% - 28px);
+  position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); max-width: calc(100% - 28px);
   background: #3a322a; color: #fff; border-radius: 22px; padding: 6px 6px 6px 16px; display: flex; align-items: center; gap: 10px;
   box-shadow: 0 6px 20px rgba(0, 0, 0, .2); font-size: 13.5px; z-index: 20;
 }
@@ -597,3 +597,47 @@ body.bag-dragging, body.bag-dragging * { cursor: grabbing !important; }
 .menu-act:hover, .menu-act:focus-visible { background: var(--accent-soft); }
 .menu-act.danger { color: var(--bad); }
 .av img { width: 100%; height: 100%; display: block; }   /* 頭像轉成的小圖 */
+
+/* ---- 介面修正（2026-11 之二）---- */
+/* 視窗很寬時內容不要無限拉寬：最寬 760 置中，頂列和名單對齊同一欄 */
+.composer, #cardSlot, .lists, .sheet > .card { max-width: 760px; margin-left: auto; margin-right: auto; }
+.topbar { padding-left: max(16px, calc((100% - 756px) / 2)); padding-right: max(12px, calc((100% - 764px) / 2)); }
+.roster, .roster-more { padding-left: max(10px, calc((100% - 768px) / 2)); padding-right: max(10px, calc((100% - 768px) / 2)); }
+/* 名單的橫向捲軸改細（小視窗時原本那條很粗）；也可以用滾輪左右捲 */
+.roster::-webkit-scrollbar { height: 4px; }
+.roster::-webkit-scrollbar-track { background: transparent; }
+.roster::-webkit-scrollbar-thumb { background: #d9ccb6; border-radius: 2px; }
+/* 右上角「全部設定」：純文字樣式，和每隻的「改名・飾品」膠囊按鈕分得出來 */
+.top-btn { display: inline-flex; align-items: center; gap: 4px; height: 30px; padding: 0 8px; border-radius: 8px; font-size: 13px; font-weight: 600; color: var(--muted); white-space: nowrap; flex: 0 0 auto; }
+.top-btn:hover, .top-btn.on { background: var(--accent-soft); color: var(--accent-hi); }
+/* 資訊卡標題：放不下時按鈕整排換到第二行，名字不會被擠成一字一行 */
+.info .card-h { flex-wrap: wrap; row-gap: 6px; }
+.info .card-h h2 { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.card-acts { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; flex: 0 0 auto; margin-left: auto; }
+/* 提醒文字很長：留在時間右邊，最多兩行，其餘用「…」；開關留在右邊 */
+.rem .rbody { flex: 1 1 0; }
+.rtext { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+/* 股票、捷徑的 ✕：可點範圍 28×28（和待辦一樣），看起來還是 20 的小圓 */
+.stock .del, .tile .del { width: 28px; height: 28px; right: -10px; top: -10px; border: none;
+  background: radial-gradient(circle, var(--surface) 0 9.5px, var(--line) 9.5px 10.5px, transparent 10.5px); }
+.stock .del:hover, .tile .del:hover { background: radial-gradient(circle, #f8e1d8 0 9.5px, #e3b5a3 9.5px 10.5px, transparent 10.5px); }
+.tile .del { right: 4px; }
+.tip { font-size: 12px; color: var(--muted); }             /* 免責聲明：對比至少 4.5:1 */
+/* 找不到的捷徑：圖示變淡，名稱下面一行紅字 */
+.tile.missing { opacity: 1; }
+.tile.missing .tile-ic, .tile.missing .tile-n { opacity: .5; }
+.tile-miss { font-size: 12px; font-weight: 700; color: var(--bad); margin-top: -4px; }
+/* 「桌面捷徑：＋資料夾 ＋檔案」 */
+.sc-add-l { font-size: 13px; color: var(--muted); }
+.sc-add .link-btn { margin-left: 6px; }
+/* 全域設定：說明小字、欄位下的範圍說明 */
+.set-l { min-width: 0; }
+.set-err { text-align: right; margin: -4px 0 8px; }
+/* 視窗很矮時放生確認的名單縮短，按鈕才看得到 */
+@media (max-height: 600px) { .radio-list { max-height: 116px; } }
+.num { white-space: nowrap; flex: 0 0 auto; }            /* 窄視窗時「分鐘」不要被擠成直的 */
+/* 「更多…」清單：名字至少留兩三個字，右邊的說明放不下就截掉（原本名字會被擠到看不見） */
+.more-name { flex: 1 1 auto; min-width: 2.6em; }
+.more-sub { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.more-item.sel { border-color: transparent; background: var(--accent-soft); }   /* 目前選的那隻用底色標示；外框只留給名單上的「更多…」 */
+.more-item.sel .more-name { font-weight: 700; }
